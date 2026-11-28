@@ -15,7 +15,8 @@
 	import ExplicitIcon from './ExplicitIcon.svelte';
 	import type { BrowseItem } from '$lib/api';
 	import { openItem, searchPreview } from '$lib/browse';
-	import { ui } from '$lib/player.svelte';
+	import { personal, ui } from '$lib/player.svelte';
+	import { recentItems } from '$lib/personal';
 	import { thumb } from '$lib/thumb';
 	import { warmStream } from '$lib/warm-stream';
 
@@ -25,6 +26,7 @@
 	let items = $state<BrowseItem[]>([]);
 	let loading = $state(false);
 	let loadedFor = ''; // query `items` belongs to, so a stale response can't land
+	const recent = $derived(recentItems(personal, 5));
 
 	// Opening is itself a keystroke, so nothing is fetched until the typing pauses. `loading` is set
 	// on the keystroke rather than when the timer fires: otherwise the empty list reads as "no
@@ -98,6 +100,32 @@
 					</div>
 				</div>
 			{/each}
+		{:else if query.trim().length < 2 && recent.length}
+			<Command.Group heading={t('Recent')}>
+				{#each recent as item (item.id)}
+					<Command.Item value={`recent-${item.id}`} onSelect={() => choose(item)} onmouseenter={() => item.kind === 'song' && warmStream(item.id, !!item.isUpload)} class="gap-3 px-2 py-1.5">
+						{#if item.thumbnail}
+							<img
+								src={thumb(item.thumbnail, 96)}
+								alt=""
+								class="h-10 w-10 shrink-0 object-cover {item.kind === 'artist'
+									? 'rounded-full'
+									: 'rounded-md'}"
+							/>
+						{:else}
+							<div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground/50">
+								<HugeiconsIcon icon={item.kind === 'artist' ? UserIcon : MusicNote01Icon} class="h-5 w-5" />
+							</div>
+						{/if}
+						<div class="min-w-0 flex-1">
+							<div class="truncate text-sm">{item.title}</div>
+							<div class="truncate text-xs text-muted-foreground">
+								{KIND[item.kind]}{item.subtitle ? ` • ${item.subtitle}` : ''}
+							</div>
+						</div>
+					</Command.Item>
+				{/each}
+			</Command.Group>
 		{:else if !items.length}
 			<div class="px-4 py-6 text-center text-sm text-muted-foreground">
 				{t(query.trim().length < 2 ? 'Type to search.' : 'Nothing quick for that.')}
