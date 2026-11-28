@@ -148,12 +148,34 @@ impl Db {
     }
 
     pub fn set_setting(&self, key: &str, value: &str) {
+        let _ = self.try_set_setting(key, value);
+    }
+
+    pub fn try_set_setting(&self, key: &str, value: &str) -> rusqlite::Result<()> {
         let conn = self.0.lock().unwrap();
-        let _ = conn.execute(
+        conn.execute(
             "INSERT INTO settings(key, value) VALUES(?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             [key, value],
-        );
+        )?;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fail_queue_json_writes_for_test(&self, fail: bool) -> rusqlite::Result<()> {
+        let conn = self.0.lock().unwrap();
+        if fail {
+            conn.execute_batch(
+                "CREATE TRIGGER reject_queue_json_write
+                 BEFORE INSERT ON settings
+                 WHEN NEW.key = 'queue_json'
+                 BEGIN
+                     SELECT RAISE(ABORT, 'injected queue_json write failure');
+                 END;",
+            )
+        } else {
+            conn.execute_batch("DROP TRIGGER IF EXISTS reject_queue_json_write;")
+        }
     }
 
     pub fn delete_setting(&self, key: &str) {
