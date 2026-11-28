@@ -25,6 +25,9 @@ use crate::listentogether::{LtSession, SyncCommand};
 use crate::media::MediaHandle;
 use crate::orchestrator::{Orchestrator, PlaybackData, PlaybackPing, ResolveError};
 
+mod tidal_credentials;
+pub use tidal_credentials::TidalCredentials;
+
 /// Synthetic browseId for the On Repeat playlist. Not a YouTube id: `get_playlist` intercepts it
 /// and builds the page from local play counts, so it must never collide with a real browseId
 /// (`VL…` / `MPRE…` / `RD…`).
@@ -422,6 +425,39 @@ fn can_enqueue_lookahead(
     already_loaded: bool,
 ) -> bool {
     !stop_after_current && generation_matches && queue_item_matches && !already_loaded
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StartResolveFailure {
+    Preserve,
+    Advanced,
+    AtQueueTail,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LookaheadResolveFailure {
+    Preserve,
+    Remove,
+}
+
+fn apply_start_resolve_failure(q: &mut QueueState, error: &ResolveError) -> StartResolveFailure {
+    if matches!(error, ResolveError::Transient | ResolveError::SignInRequired(_)) {
+        return StartResolveFailure::Preserve;
+    }
+    if q.current.saturating_add(1) >= q.items.len() {
+        return StartResolveFailure::AtQueueTail;
+    }
+    q.current += 1;
+    q.lookahead_loaded = None;
+    StartResolveFailure::Advanced
+}
+
+fn lookahead_resolve_failure(error: &ResolveError) -> LookaheadResolveFailure {
+    if matches!(error, ResolveError::Transient | ResolveError::SignInRequired(_)) {
+        LookaheadResolveFailure::Preserve
+    } else {
+        LookaheadResolveFailure::Remove
+    }
 }
 
 fn queue_event_payload(q: &QueueState, unchanged: bool) -> serde_json::Value {
@@ -927,9 +963,8 @@ impl AppState {
     pub fn settings_snapshot(&self) -> serde_json::Value {
         let map: serde_json::Map<String, serde_json::Value> = self
             .db
-            .all_settings()
+            .settings_for_keys(&UI_SETTINGS)
             .into_iter()
-            .filter(|(k, _)| UI_SETTINGS.contains(&k.as_str()))
             .map(|(k, v)| (k, serde_json::Value::String(v)))
             .collect();
         serde_json::Value::Object(map)
@@ -1067,16 +1102,24 @@ impl AppState {
         // 30 min and re-resolve after. Resolving fetches the track (transcodings + counts) then
         // picks an HLS transcoding; a cache hit above already returned without any of this.
         if let Some(id) = crate::spotify::sc_track_id(video_id) {
-            let track = self
-                .soundcloud
-                .track(id)
-                .await
-                .map_err(|e| ResolveError::AllClientsFailed(format!("{video_id}: {e}")))?;
-            let url = self
-                .soundcloud
-                .stream_url(&track)
-                .await
-                .map_err(|e| ResolveError::AllClientsFailed(format!("{video_id}: {e}")))?;
+            let track = self.soundcloud.track(id).await.map_err(|e| match &e {
+                ryotunes_soundcloud::Error::Http(source) if is_transient_http_error(source) => {
+                    ResolveError::Transient
+                }
+                ryotunes_soundcloud::Error::Api { status } if is_transient_http_status(*status) => {
+                    ResolveError::Transient
+                }
+                _ => ResolveError::AllClientsFailed(format!("{video_id}: {e}")),
+            })?;
+            let url = self.soundcloud.stream_url(&track).await.map_err(|e| match &e {
+                ryotunes_soundcloud::Error::Http(source) if is_transient_http_error(source) => {
+                    ResolveError::Transient
+                }
+                ryotunes_soundcloud::Error::Api { status } if is_transient_http_status(*status) => {
+                    ResolveError::Transient
+                }
+                _ => ResolveError::AllClientsFailed(format!("{video_id}: {e}")),
+            })?;
             self.remember_sc_meta(video_id, &track);
             const SC_CACHE_SECS: i64 = 30 * 60;
             self.db.put_stream(
@@ -1121,6 +1164,12 @@ impl AppState {
             let stream = self.tidal.stream(id, want).await.map_err(|e| match e {
                 ryotunes_tidal::Error::SignedOut => {
                     ResolveError::SignInRequired("Sign in to TIDAL to play this".to_owned())
+                }
+                ryotunes_tidal::Error::Http(source) if is_transient_http_error(&source) => {
+                    ResolveError::Transient
+                }
+                ryotunes_tidal::Error::Api { status } if is_transient_http_status(status) => {
+                    ResolveError::Transient
                 }
                 e => ResolveError::AllClientsFailed(format!("{video_id}: {e}")),
             })?;
@@ -1870,7 +1919,10 @@ impl AppState {
             // advance into.
             self.queue.lock().await.lookahead_loaded = None;
             if self.start_current(gen).await {
-                self.prime_lookahead(gen).await;
+                let me = self.clone();
+                tokio::spawn(async move {
+                    me.prime_lookahead(gen).await;
+                });
             }
             return;
         }
@@ -1946,7 +1998,10 @@ impl AppState {
                 tracing::info!(video_id = %vid, "retrying failed track via fallback clients");
                 let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
                 if self.start_current(gen).await {
-                    self.prime_lookahead(gen).await;
+                    let me = self.clone();
+                    tokio::spawn(async move {
+                        me.prime_lookahead(gen).await;
+                    });
                 }
                 return true;
             }
@@ -1977,9 +2032,7 @@ impl AppState {
             match resolved {
                 Ok(d) => break (item, d),
                 // A deleted local file is gone for good, so it leaves the queue outright rather
-                // than being skipped over — a row that can only ever fail again is noise. Every
-                // other failure is transient in principle (network, region, a cipher self-heal),
-                // so those keep their place.
+                // than being skipped over — a row that can only ever fail again is noise.
                 Err(ResolveError::LocalMissing(_)) => {
                     let exhausted = {
                         let mut q = self.queue.lock().await;
@@ -2007,26 +2060,34 @@ impl AppState {
                     }
                 }
                 Err(e) => {
-                    // A provider stream that needs the user signed in is not "unavailable":
-                    // skipping past it row-by-row turns a whole Spotify queue into a storm of
-                    // "Skipped (unavailable)" toasts and hides the one action that fixes it.
-                    // Stop the queue on the spot and say what is actually wrong.
-                    if let ResolveError::SignInRequired(message) = &e {
-                        tracing::warn!(video_id = item.video_id, message, "playback needs sign-in");
-                        self.emit_error(&item.video_id, message);
+                    let failure_action = {
+                        let mut q = self.queue.lock().await;
+                        apply_start_resolve_failure(&mut q, &e)
+                    };
+                    if failure_action == StartResolveFailure::Preserve {
+                        if let ResolveError::SignInRequired(message) = &e {
+                            tracing::warn!(
+                                video_id = item.video_id,
+                                message,
+                                "playback needs sign-in"
+                            );
+                            self.emit_error(&item.video_id, message);
+                            return false;
+                        }
+                        tracing::warn!(
+                            video_id = item.video_id,
+                            "temporary network failure; keeping queue position"
+                        );
+                        let _ = self.player.stop();
+                        self.emit_queue().await;
+                        self.persist_queue().await;
+                        self.emit_error(&item.video_id, &e.to_string());
                         return false;
                     }
-                    let mut q = self.queue.lock().await;
-                    // Deliberately ignores repeat-all: wrapping the unplayable-skip would spin
-                    // forever on a queue where nothing resolves. Skips stop at the tail.
-                    if q.current + 1 >= q.items.len() {
-                        drop(q);
+                    if failure_action == StartResolveFailure::AtQueueTail {
                         self.emit_error(&item.video_id, &e.to_string()); // nothing left to skip to
                         return false;
                     }
-                    q.current += 1;
-                    q.lookahead_loaded = None;
-                    drop(q);
                     match &e {
                         ResolveError::NoMatch(message) => {
                             self.emit_notice(&format!("Skipped: {message}"))
@@ -2175,6 +2236,11 @@ impl AppState {
                     return;
                 }
                 Err(e) => {
+                    if lookahead_resolve_failure(&e) == LookaheadResolveFailure::Preserve {
+                        tracing::warn!(video_id = %next_video, error = %e, "lookahead resolve stopped without changing the queue");
+                        self.emit_error(&next_video, &e.to_string());
+                        return;
+                    }
                     tracing::warn!(video_id = %next_video, error = %e, "lookahead resolve failed — dropping from queue");
                     if self.generation.load(Ordering::SeqCst) != gen {
                         return;
@@ -4125,6 +4191,17 @@ fn parse_duration_ms(s: Option<&str>) -> i64 {
     secs * 1000
 }
 
+fn is_transient_http_error(error: &reqwest::Error) -> bool {
+    error.is_connect()
+        || error.is_timeout()
+        || error.is_body()
+        || error.status().is_some_and(|status| is_transient_http_status(status.as_u16()))
+}
+
+fn is_transient_http_status(status: u16) -> bool {
+    status == 408 || status == 429 || (500..600).contains(&status)
+}
+
 fn format_duration(ms: i64) -> String {
     let total = ms / 1000;
     match total / 3600 {
@@ -4479,12 +4556,14 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::{
-        append_page, autoplay_tail_near, backfill_metadata, can_enqueue_lookahead, drop_duplicates,
-        enqueue_at, format_duration, guest_insert_index, is_mix, loudness_gain, media_title,
+        append_page, apply_start_resolve_failure, autoplay_tail_near, backfill_metadata,
+        can_enqueue_lookahead, drop_duplicates, enqueue_at, format_duration, guest_insert_index,
+        is_mix, is_transient_http_status, lookahead_resolve_failure, loudness_gain, media_title,
         merge_radio, next_index, parse_duration_ms, persist_fingerprint, queue_event_payload,
         queue_fingerprint, radio_seed_for, read_personal, shuffle_new_queue, shuffle_upcoming,
         splice_radio_into, spotify_mpv_options, unshuffled, upcoming_queued,
-        validate_personal_blob, with_resume_position, QueueState, RepeatMode, PERSONAL_JSON_KEY,
+        validate_personal_blob, with_resume_position, LookaheadResolveFailure, QueueState,
+        RepeatMode, ResolveError, StartResolveFailure, PERSONAL_JSON_KEY,
     };
     use crate::db::Db;
 
@@ -4500,6 +4579,81 @@ mod tests {
         assert!(!can_enqueue_lookahead(false, false, true, false));
         assert!(!can_enqueue_lookahead(false, true, false, false));
         assert!(!can_enqueue_lookahead(false, true, true, true));
+    }
+
+    #[test]
+    fn transient_http_statuses_are_not_treated_as_unplayable_tracks() {
+        for status in [408, 429, 500, 503, 599] {
+            assert!(is_transient_http_status(status));
+        }
+        for status in [400, 401, 403, 404] {
+            assert!(!is_transient_http_status(status));
+        }
+    }
+
+    #[test]
+    fn simulated_outage_during_queue_start_stops_without_skipping() {
+        let outage = Result::<(), _>::Err(ResolveError::Transient).unwrap_err();
+        for error in [outage, ResolveError::SignInRequired("Sign in".to_owned())] {
+            let mut queue = QueueState {
+                items: vec![
+                    innertube::SongItem { video_id: "current".into(), ..Default::default() },
+                    innertube::SongItem { video_id: "next".into(), ..Default::default() },
+                ],
+                current: 0,
+                lookahead_loaded: Some(1),
+                ..Default::default()
+            };
+            assert_eq!(
+                apply_start_resolve_failure(&mut queue, &error),
+                StartResolveFailure::Preserve
+            );
+            assert_eq!(queue.current, 0);
+            assert_eq!(queue.items[queue.current].video_id, "current");
+            assert_eq!(queue.lookahead_loaded, Some(1));
+        }
+
+        let mut queue = QueueState {
+            items: vec![
+                innertube::SongItem { video_id: "unplayable".into(), ..Default::default() },
+                innertube::SongItem { video_id: "next".into(), ..Default::default() },
+            ],
+            current: 0,
+            lookahead_loaded: Some(1),
+            ..Default::default()
+        };
+        assert_eq!(
+            apply_start_resolve_failure(
+                &mut queue,
+                &ResolveError::AllClientsFailed("unplayable".to_owned())
+            ),
+            StartResolveFailure::Advanced
+        );
+        assert_eq!(queue.current, 1);
+        assert_eq!(queue.items[queue.current].video_id, "next");
+        assert_eq!(queue.lookahead_loaded, None);
+    }
+
+    #[test]
+    fn simulated_outage_during_lookahead_keeps_the_queued_track() {
+        let outage = Result::<(), _>::Err(ResolveError::Transient).unwrap_err();
+        for error in [outage, ResolveError::SignInRequired("Sign in".to_owned())] {
+            let queue = QueueState {
+                items: vec![
+                    innertube::SongItem { video_id: "current".into(), ..Default::default() },
+                    innertube::SongItem { video_id: "lookahead".into(), ..Default::default() },
+                ],
+                current: 0,
+                ..Default::default()
+            };
+            assert_eq!(lookahead_resolve_failure(&error), LookaheadResolveFailure::Preserve);
+            assert_eq!(queue.current, 0);
+            assert_eq!(queue.items[1].video_id, "lookahead");
+        }
+        assert_eq!(
+            lookahead_resolve_failure(&ResolveError::AllClientsFailed("video".to_owned())),
+            LookaheadResolveFailure::Remove
+        );
     }
 
     #[test]
@@ -5286,70 +5440,5 @@ mod tests {
         // 5. Let it end: the stream watcher closes the FIFO at librespot's EndOfTrack, mpv plays
         //    out its cache and EOFs, `on_track_ended` advances the queue.
         // 6. Play while signed out: `resolve` returns `SignInRequired` and the UI toasts it.
-    }
-}
-
-/// The client credentials as the renderer stores them, kept separate from the crate's own type so
-/// the settings blob can gain a field without touching the provider.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub struct TidalCredentials {
-    #[serde(default)]
-    pub device_id: Option<String>,
-    #[serde(default)]
-    pub device_secret: Option<String>,
-    #[serde(default)]
-    pub pkce_id: Option<String>,
-    #[serde(default)]
-    pub pkce_secret: Option<String>,
-    #[serde(default)]
-    pub pkce_redirect: Option<String>,
-}
-
-impl From<TidalCredentials> for ryotunes_tidal::Credentials {
-    /// A stored blob overrides the shipped pair field by field, never wholesale: a host that set
-    /// one value, or a stale row left by an earlier build, must not blank the rest and leave the
-    /// provider unable to sign in.
-    fn from(c: TidalCredentials) -> Self {
-        fn pick(set: Option<String>, shipped: Option<String>) -> Option<String> {
-            match set {
-                Some(v) if !v.trim().is_empty() => Some(v),
-                _ => shipped,
-            }
-        }
-        let shipped = ryotunes_tidal::Credentials::default();
-        ryotunes_tidal::Credentials {
-            device_id: pick(c.device_id, shipped.device_id),
-            device_secret: pick(c.device_secret, shipped.device_secret),
-            pkce_id: pick(c.pkce_id, shipped.pkce_id),
-            pkce_secret: pick(c.pkce_secret, shipped.pkce_secret),
-            pkce_redirect: pick(c.pkce_redirect, shipped.pkce_redirect),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tidal_credentials_tests {
-    use super::TidalCredentials;
-
-    #[test]
-    fn an_empty_stored_blob_keeps_the_shipped_pair() {
-        let shipped = ryotunes_tidal::Credentials::default();
-        let merged: ryotunes_tidal::Credentials = TidalCredentials::default().into();
-        assert_eq!(merged, shipped, "a blank row must not disarm sign-in");
-        let blanks = TidalCredentials {
-            device_id: Some("   ".into()),
-            device_secret: Some(String::new()),
-            ..Default::default()
-        };
-        let merged: ryotunes_tidal::Credentials = blanks.into();
-        assert_eq!(merged, shipped);
-    }
-
-    #[test]
-    fn one_set_field_overrides_only_itself() {
-        let merged: ryotunes_tidal::Credentials =
-            TidalCredentials { device_id: Some("mine".into()), ..Default::default() }.into();
-        assert_eq!(merged.device_id.as_deref(), Some("mine"));
-        assert_eq!(merged.device_secret, ryotunes_tidal::Credentials::default().device_secret);
     }
 }

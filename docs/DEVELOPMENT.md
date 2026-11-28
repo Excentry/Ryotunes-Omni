@@ -173,7 +173,7 @@ Names only. Never commit values.
 | Name | Scope | When | Purpose |
 |:--|:--|:--|:--|
 | `RYOTUNES_LASTFM_API_KEY`, `RYOTUNES_LASTFM_API_SECRET` | Tauri host build | Build time | Read by `src-tauri/build.rs` from a gitignored `src-tauri/lastfm.keys` file (one `NAME=value` per line) and compiled in. Without the file the scrobbler reports "not configured". |
-| `RYOTUNES_SYNC_BIND` | Listen Together relay (`crates/sync-server`) | Runtime | Bind address. The default is `127.0.0.1:8080`; expose the relay deliberately and read [SECURITY](../SECURITY.md) first. |
+| `RYOTUNES_SYNC_BIND` | Listen Together relay (`crates/sync-server`) | Runtime | Bind address. The default is `127.0.0.1:8080`; see the [self-hosting guide](LISTEN-TOGETHER-SELF-HOSTING.md) and read [SECURITY](../SECURITY.md) before exposing the relay. |
 | `RYOTUNESD_IDLE_EXIT_SECS` | Linux daemon | Runtime | Idle grace before a tray-only daemon exits. The default is 60 seconds. |
 | `RYOTUNES_SKIN_DIRS` | `ryotune-omni-cli skin` | Runtime | Extra skin search directories. |
 | `RYOTUNES_COOKIE`, `RYOTUNES_VISITOR` | `innertube` live tests | Test | Account cookie and visitor id for the ignored integration tests. |
@@ -182,7 +182,7 @@ Names only. Never commit values.
 
 ### Inherited Linux development reference
 
-The existing build system is a Cargo workspace plus a separate pnpm project in `ui/`. CI uses Windows Server 2025, stable Rust, Node 22 and pnpm 11 to check the frontend, Rust formatting, and selected portable crates. The Spotify crate uses Rust edition 2024, so the older `rust-version` declared by the Tauri package alone is not a sufficient workspace toolchain guide. The release validator still runs on Ubuntu and Linux builds require native dependencies including GTK/WebKitGTK and libmpv; the QML runtime additionally requires Quickshell and Ryoku modules.
+The existing build system is a Cargo workspace plus a separate pnpm project in `ui/`. CI uses Windows Server 2025, stable Rust, Node 22 and pnpm 11 to check the frontend, release identity invariants, Rust formatting, and selected portable crates. The Spotify crate uses Rust edition 2024, so the older `rust-version` declared by the Tauri package alone is not a sufficient workspace toolchain guide. The release validator still runs on Ubuntu and Linux builds require native dependencies including GTK/WebKitGTK and libmpv; the QML runtime additionally requires Quickshell and Ryoku modules.
 
 On an Arch-based Linux development machine, run `make run-omni` from the repository root to build the Svelte frontend and both Omni binaries, then launch the standalone app through the native Quickshell client without copying any binary path. Use `make build-omni` to build only. For options such as `--release` or `--skip-frontend`, call `scripts/dev/omni.sh` directly. The script does not install files, alter upstream Ryotunes, or migrate its profile. Running requires `qs`, the Ryoku QML runtime, and the native runtime dependencies in `packaging/arch/PKGBUILD`.
 
