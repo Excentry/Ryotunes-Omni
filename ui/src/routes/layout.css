@@ -283,6 +283,11 @@ input[type='range'].range:active::-webkit-slider-thumb {
 ::-webkit-scrollbar-track {
 	background: transparent;
 }
+::-webkit-scrollbar-button {
+	display: none !important;
+	width: 0 !important;
+	height: 0 !important;
+}
 ::-webkit-scrollbar-thumb {
 	background: color-mix(in srgb, var(--muted-foreground) 35%, transparent);
 	border-radius: 999px;
