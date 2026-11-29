@@ -1,13 +1,15 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use innertube::SongItem;
 use listen_protocol::Track;
 use rand::seq::SliceRandom;
+use tokio::sync::Mutex;
 
-use super::{song_to_track, track_to_song, AppState, Fill, RepeatMode};
+use super::{song_to_track, track_to_song, AppState, Db, Fill, RepeatMode};
 use crate::orchestrator::PlaybackPing;
 
 #[derive(Default)]
@@ -33,9 +35,133 @@ pub(super) struct QueueState {
 }
 
 impl QueueState {
+    pub(super) fn begin_user_play(&mut self, index: usize) {
+        self.retried = None;
+        self.seek_to(index);
+    }
+
     pub(super) fn seek_to(&mut self, index: usize) {
+        if self.current != index {
+            self.retried = None;
+        }
         self.current = index;
         self.played_from = self.played_from.min(index);
+    }
+}
+
+pub(super) struct PendingUserLoad<'a>(&'a AtomicUsize);
+
+impl<'a> PendingUserLoad<'a> {
+    pub(super) fn new(pending: &'a AtomicUsize) -> Self {
+        pending.fetch_add(1, Ordering::SeqCst);
+        Self(pending)
+    }
+}
+
+impl Drop for PendingUserLoad<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub(super) fn track_end_allowed(pending_user_loads: usize) -> bool {
+    pending_user_loads == 0
+}
+
+pub(super) fn queue_fill_is_current(fill_epoch: u64, queue_epoch: u64) -> bool {
+    fill_epoch == queue_epoch
+}
+
+fn same_shuffle_entry(left: &SongItem, right: &SongItem) -> bool {
+    left.video_id == right.video_id
+        && left.set_video_id == right.set_video_id
+        && left.queued == right.queued
+        && left.queued_end == right.queued_end
+        && left.queued_from == right.queued_from
+        && left.queued_by == right.queued_by
+        && left.autoplay == right.autoplay
+}
+
+fn remove_from_shuffle_snapshot(q: &mut QueueState, removed: &SongItem) {
+    if let Some(original) = q.shuffle_orig.as_mut() {
+        if let Some(index) = original.iter().position(|item| same_shuffle_entry(item, removed)) {
+            original.remove(index);
+        }
+    }
+}
+
+pub(super) fn remove_queue_entry(q: &mut QueueState, index: usize) -> Option<SongItem> {
+    if index >= q.items.len() {
+        return None;
+    }
+    let removed = q.items.remove(index);
+    remove_from_shuffle_snapshot(q, &removed);
+    Some(removed)
+}
+
+pub(super) fn clear_queued_entries(q: &mut QueueState) -> usize {
+    let current = q.current;
+    let removed: Vec<_> = q
+        .items
+        .iter()
+        .skip(current + 1)
+        .filter(|item| item.queued || item.queued_end)
+        .cloned()
+        .collect();
+    let mut index = 0;
+    q.items.retain(|item| {
+        let keep = index <= current || !(item.queued || item.queued_end);
+        index += 1;
+        keep
+    });
+    for item in &removed {
+        remove_from_shuffle_snapshot(q, item);
+    }
+    removed.len()
+}
+
+pub(super) fn can_enqueue_lookahead(
+    stop_after_current: bool,
+    generation_matches: bool,
+    queue_item_matches: bool,
+    already_loaded: bool,
+) -> bool {
+    !stop_after_current && generation_matches && queue_item_matches && !already_loaded
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StartResolveFailure {
+    Preserve,
+    Advanced,
+    AtQueueTail,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LookaheadResolveFailure {
+    Preserve,
+    Remove,
+}
+
+pub(super) fn apply_start_resolve_failure(
+    q: &mut QueueState,
+    error: &super::ResolveError,
+) -> StartResolveFailure {
+    if matches!(error, super::ResolveError::Transient | super::ResolveError::SignInRequired(_)) {
+        return StartResolveFailure::Preserve;
+    }
+    if q.current.saturating_add(1) >= q.items.len() {
+        return StartResolveFailure::AtQueueTail;
+    }
+    q.seek_to(q.current + 1);
+    q.lookahead_loaded = None;
+    StartResolveFailure::Advanced
+}
+
+pub(super) fn lookahead_resolve_failure(error: &super::ResolveError) -> LookaheadResolveFailure {
+    if matches!(error, super::ResolveError::Transient | super::ResolveError::SignInRequired(_)) {
+        LookaheadResolveFailure::Preserve
+    } else {
+        LookaheadResolveFailure::Remove
     }
 }
 
@@ -47,6 +173,8 @@ pub(super) fn queue_event_payload(q: &QueueState, unchanged: bool) -> serde_json
             "shuffle": q.shuffle_orig.is_some(),
             "repeat": q.repeat,
             "sourceName": &q.source_name,
+            // The playing row, so `start_current`'s duration/artists backfill still reaches
+            // the panel without shipping the other 4,999 rows to carry it.
             "current": q.items.get(q.current),
         })
     } else {
@@ -59,6 +187,118 @@ pub(super) fn queue_event_payload(q: &QueueState, unchanged: bool) -> serde_json
             "sourceName": &q.source_name,
         })
     }
+}
+
+pub(super) async fn persist_queue_snapshot(
+    queue: &Mutex<QueueState>,
+    serial: &Mutex<()>,
+    db: &Db,
+    last_persisted_fingerprint: &AtomicU64,
+    revision: &AtomicU64,
+    expected_revision: u64,
+) {
+    let _persist_guard = serial.lock().await;
+    if revision.load(Ordering::Acquire) != expected_revision {
+        return;
+    }
+    let (index_json, blob, persist_fp) = {
+        let q = queue.lock().await;
+        let fingerprint = queue_fingerprint(&q.items);
+        let index_json = serde_json::json!({
+            "current": q.current,
+            "playedFrom": q.played_from,
+            "repeat": q.repeat,
+            "fp": fingerprint.to_string(),
+        })
+        .to_string();
+        let persist_fp = persist_fingerprint(&q);
+        let changed = last_persisted_fingerprint.load(Ordering::Relaxed) != persist_fp;
+        let blob = changed.then(|| {
+            serde_json::json!({
+                "items": &q.items,
+                "current": q.current,
+                "playedFrom": q.played_from,
+                "repeat": q.repeat,
+                "shuffleOrig": &q.shuffle_orig,
+                "radioSeed": &q.radio_seed,
+                "sourceName": &q.source_name,
+                "radio": q.radio,
+            })
+            .to_string()
+        });
+        (index_json, blob, persist_fp)
+    };
+    if let Some(blob) = blob {
+        if let Err(error) = db.try_set_setting("queue_json", &blob) {
+            tracing::warn!(%error, "failed to persist queue snapshot");
+            return;
+        }
+        last_persisted_fingerprint.store(persist_fp, Ordering::Relaxed);
+    }
+    db.set_setting("queue_index", &index_json);
+}
+
+pub(super) fn schedule_queue_persist(
+    queue: Arc<Mutex<QueueState>>,
+    serial: Arc<Mutex<()>>,
+    db: Arc<Db>,
+    last_persisted_fingerprint: Arc<AtomicU64>,
+    revision: Arc<AtomicU64>,
+    delay: std::time::Duration,
+) {
+    let expected_revision = revision.fetch_add(1, Ordering::AcqRel) + 1;
+    tokio::spawn(async move {
+        tokio::time::sleep(delay).await;
+        persist_queue_snapshot(
+            &queue,
+            &serial,
+            &db,
+            &last_persisted_fingerprint,
+            &revision,
+            expected_revision,
+        )
+        .await;
+    });
+}
+
+pub(super) async fn flush_queue_snapshot(
+    queue: &Mutex<QueueState>,
+    serial: &Mutex<()>,
+    db: &Db,
+    last_persisted_fingerprint: &AtomicU64,
+    revision: &AtomicU64,
+) {
+    let expected_revision = revision.fetch_add(1, Ordering::AcqRel) + 1;
+    persist_queue_snapshot(
+        queue,
+        serial,
+        db,
+        last_persisted_fingerprint,
+        revision,
+        expected_revision,
+    )
+    .await;
+}
+
+pub(super) fn advance_after_autoplay_extension(
+    q: &mut QueueState,
+    generation_matches: bool,
+) -> bool {
+    if !generation_matches || q.current.saturating_add(1) >= q.items.len() {
+        return false;
+    }
+    q.current += 1;
+    q.lookahead_loaded = None;
+    true
+}
+
+pub(super) fn seed_latest_position(
+    latest_position: &AtomicU64,
+    position: Option<f64>,
+) -> Option<f64> {
+    let position = position.filter(|value| value.is_finite() && *value > 0.0)?;
+    latest_position.store(position.to_bits(), Ordering::Relaxed);
+    Some(position)
 }
 
 pub(super) fn enqueue_at(q: &QueueState) -> usize {
@@ -567,15 +807,7 @@ impl AppState {
         }
         {
             let mut q = self.queue.lock().await;
-            let cur = q.current;
-            let before = q.items.len();
-            let mut i = 0;
-            q.items.retain(|item| {
-                let keep = i <= cur || !(item.queued || item.queued_end);
-                i += 1;
-                keep
-            });
-            if q.items.len() == before {
+            if clear_queued_entries(&mut q) == 0 {
                 return;
             }
             if q.lookahead_loaded.take().is_some() {
@@ -631,38 +863,25 @@ impl AppState {
         })
     }
     pub(super) async fn persist_queue(&self) {
-        let (index_json, blob) = {
-            let q = self.queue.lock().await;
-            let fingerprint = queue_fingerprint(&q.items);
-            let index_json = serde_json::json!({
-            "current": q.current,
-            "playedFrom": q.played_from,
-            "repeat": q.repeat,
-            "fp": fingerprint.to_string(),
-            })
-            .to_string();
-            let persist_fp = persist_fingerprint(&q);
-            let changed =
-                self.last_persisted_fingerprint.swap(persist_fp, Ordering::Relaxed) != persist_fp;
-            let blob = changed.then(|| {
-                serde_json::json!({
-                "items": &q.items,
-                "current": q.current,
-                "playedFrom": q.played_from,
-                "repeat": q.repeat,
-                "shuffleOrig": &q.shuffle_orig,
-                "radioSeed": &q.radio_seed,
-                "sourceName": &q.source_name,
-                "radio": q.radio,
-                })
-                .to_string()
-            });
-            (index_json, blob)
-        };
-        if let Some(blob) = blob {
-            self.db.set_setting("queue_json", &blob);
-        }
-        self.db.set_setting("queue_index", &index_json);
+        schedule_queue_persist(
+            self.queue.clone(),
+            self.queue_persist.clone(),
+            self.db.clone(),
+            self.last_persisted_fingerprint.clone(),
+            self.queue_persist_revision.clone(),
+            std::time::Duration::from_millis(250),
+        );
+    }
+
+    pub(super) async fn flush_queue(&self) {
+        flush_queue_snapshot(
+            &self.queue,
+            &self.queue_persist,
+            &self.db,
+            &self.last_persisted_fingerprint,
+            &self.queue_persist_revision,
+        )
+        .await;
     }
     pub async fn restore_queue(self: &std::sync::Arc<Self>) {
         let Some(json) = self.db.get_setting("queue_json") else { return };
@@ -709,7 +928,7 @@ impl AppState {
             }
         }
         let pos = self.db.get_setting("queue_position").and_then(|s| s.parse::<f64>().ok());
-        if let Some(p) = pos.filter(|p| *p > 0.0) {
+        if let Some(p) = seed_latest_position(&self.latest_position, pos) {
             *self.pending_seek.lock().unwrap() = Some((items[current].video_id.clone(), p));
         }
         {
@@ -717,6 +936,8 @@ impl AppState {
             q.current = current;
             q.played_from = played_from;
             q.items = items;
+            self.queue_epoch.fetch_add(1, Ordering::SeqCst);
+            q.retried = None;
             q.repeat = repeat;
             q.shuffle_orig = shuffle_orig;
             q.radio_seed = radio_seed;

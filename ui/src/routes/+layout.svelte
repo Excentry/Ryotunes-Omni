@@ -62,6 +62,11 @@
 	// these are the only owner, the buttons always mean the panels, and the panels float over that
 	// view like they float over a page, so opening it costs you nothing you had open.
 	const tabbed = $derived(np.open && appearance.tabbedPlayer);
+	const lyricsStage = $derived(
+		!appearance.tabbedPlayer &&
+			(ui.lyricsOpen || np.lyricsFocus) &&
+			!!(playback.now || playback.pendingSong)
+	);
 	$effect(() => {
 		if (tabbed) ui.queueOpen = ui.lyricsOpen = false;
 	});
@@ -235,9 +240,9 @@
 					{/if}
 				{/key}
 			</main>
-			{#if np.open && (playback.now || playback.pendingSong)}<NowPlaying queueOpen={ui.queueOpen} lyricsOpen={ui.lyricsOpen} />{/if}
+			{#if (np.open || lyricsStage) && (playback.now || playback.pendingSong)}<NowPlaying queueOpen={ui.queueOpen} lyricsOpen={ui.lyricsOpen} />{/if}
 			
-			{#if ui.lyricsOpen}<LyricsPanel onClose={() => (ui.lyricsOpen = false)} queueOpen={ui.queueOpen} />{/if}
+			{#if ui.lyricsOpen && !lyricsStage}<LyricsPanel onClose={() => (ui.lyricsOpen = false)} queueOpen={ui.queueOpen} />{/if}
 			{#if ui.queueOpen}<QueuePanel onClose={() => (ui.queueOpen = false)} />{/if}
 		</div>
 		{#if playback.now || playback.pendingSong}
