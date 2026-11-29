@@ -26,7 +26,15 @@ pub(super) struct QueueState {
 }
 
 impl QueueState {
+    pub(super) fn begin_user_play(&mut self, index: usize) {
+        self.retried = None;
+        self.seek_to(index);
+    }
+
     pub(super) fn seek_to(&mut self, index: usize) {
+        if self.current != index {
+            self.retried = None;
+        }
         self.current = index;
         self.played_from = self.played_from.min(index);
     }

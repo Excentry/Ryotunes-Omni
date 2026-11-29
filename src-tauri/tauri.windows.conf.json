@@ -15,7 +15,12 @@
       "licenses/ffmpeg/COPYING.GPLv2": "licenses/ffmpeg/COPYING.GPLv2",
       "licenses/ffmpeg/COPYING.GPLv3": "licenses/ffmpeg/COPYING.GPLv3",
       "licenses/ffmpeg/COPYING.LGPLv2.1": "licenses/ffmpeg/COPYING.LGPLv2.1",
-      "licenses/ffmpeg/COPYING.LGPLv3": "licenses/ffmpeg/COPYING.LGPLv3"
+      "licenses/ffmpeg/COPYING.LGPLv3": "licenses/ffmpeg/COPYING.LGPLv3",
+      "../ui/node_modules/@fontsource-variable/fraunces/LICENSE": "licenses/fonts/fraunces/LICENSE",
+      "../ui/node_modules/@fontsource-variable/space-grotesk/LICENSE": "licenses/fonts/space-grotesk/LICENSE",
+      "../ui/node_modules/@fontsource/space-mono/LICENSE": "licenses/fonts/space-mono/LICENSE",
+      "../ui/node_modules/@hugeicons/core-free-icons/LICENSE.md": "licenses/hugeicons/core-free-icons/LICENSE.md",
+      "../ui/node_modules/@hugeicons/svelte/LICENSE.md": "licenses/hugeicons/svelte/LICENSE.md"
     }
   }
 }

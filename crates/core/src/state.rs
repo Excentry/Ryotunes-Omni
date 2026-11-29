@@ -3,7 +3,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use std::future::Future;
 use std::pin::Pin;
@@ -128,10 +128,13 @@ pub struct AppState {
     pub lastfm: crate::lastfm::LastfmHandle,
     /// The Spotify provider: sign-in, the client, and the catalogue selector.
     pub spotify: Arc<crate::spotify::SpotifyState>,
-    queue: Mutex<QueueState>,
+    queue: Arc<Mutex<QueueState>>,
+    queue_persist: Arc<Mutex<()>>,
+    queue_persist_revision: Arc<AtomicU64>,
     /// Bumped on every explicit `play`/jump so superseded async resolves discard their result
     /// (cancellation without JoinHandle bookkeeping). stream selection §6.
     generation: AtomicU64,
+    queue_epoch: AtomicU64,
     /// Bumped before every explicit rating write. A detached rating refresh samples this epoch and
     /// discards an answer that predates a user's newer like/dislike action.
     pub rate_epoch: AtomicU64,
@@ -156,10 +159,11 @@ pub struct AppState {
     /// Dirty key (`persist_fingerprint`) last written to `queue_json`. Same trick as
     /// `last_queue_fingerprint`, for the persistence side: an advance rewrites 40 bytes rather
     /// than the whole blob.
-    last_persisted_fingerprint: AtomicU64,
+    last_persisted_fingerprint: Arc<AtomicU64>,
     /// One-shot sleep-timer style stop: when set, the current track is allowed to finish but no
     /// queued/autoplay successor is started. Kept atomic because the mpv event pump reads it.
     stop_after_current: AtomicBool,
+    pending_user_loads: AtomicUsize,
     /// Runtime mirror of Settings → Low resource mode. The renderer owns most of the policy; this
     /// bit lets the native event pump and startup helpers lower their cadence too.
     low_resource_mode: AtomicBool,
@@ -364,6 +368,119 @@ fn identity_snapshot(identity: &AccountIdentity, selected: bool) -> serde_json::
     })
 }
 
+struct PendingUserLoad<'a>(&'a AtomicUsize);
+
+impl<'a> PendingUserLoad<'a> {
+    fn new(pending: &'a AtomicUsize) -> Self {
+        pending.fetch_add(1, Ordering::SeqCst);
+        Self(pending)
+    }
+}
+
+impl Drop for PendingUserLoad<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn track_end_allowed(pending_user_loads: usize) -> bool {
+    pending_user_loads == 0
+}
+
+fn queue_fill_is_current(fill_epoch: u64, queue_epoch: u64) -> bool {
+    fill_epoch == queue_epoch
+}
+
+fn same_shuffle_entry(left: &SongItem, right: &SongItem) -> bool {
+    left.video_id == right.video_id
+        && left.set_video_id == right.set_video_id
+        && left.queued == right.queued
+        && left.queued_end == right.queued_end
+        && left.queued_from == right.queued_from
+        && left.queued_by == right.queued_by
+        && left.autoplay == right.autoplay
+}
+
+fn remove_from_shuffle_snapshot(q: &mut QueueState, removed: &SongItem) {
+    if let Some(original) = q.shuffle_orig.as_mut() {
+        if let Some(index) = original.iter().position(|item| same_shuffle_entry(item, removed)) {
+            original.remove(index);
+        }
+    }
+}
+
+fn remove_queue_entry(q: &mut QueueState, index: usize) -> Option<SongItem> {
+    if index >= q.items.len() {
+        return None;
+    }
+    let removed = q.items.remove(index);
+    remove_from_shuffle_snapshot(q, &removed);
+    Some(removed)
+}
+
+fn clear_queued_entries(q: &mut QueueState) -> usize {
+    let current = q.current;
+    let removed: Vec<_> = q
+        .items
+        .iter()
+        .skip(current + 1)
+        .filter(|item| item.queued || item.queued_end)
+        .cloned()
+        .collect();
+    let mut index = 0;
+    q.items.retain(|item| {
+        let keep = index <= current || !(item.queued || item.queued_end);
+        index += 1;
+        keep
+    });
+    for item in &removed {
+        remove_from_shuffle_snapshot(q, item);
+    }
+    removed.len()
+}
+
+fn can_enqueue_lookahead(
+    stop_after_current: bool,
+    generation_matches: bool,
+    queue_item_matches: bool,
+    already_loaded: bool,
+) -> bool {
+    !stop_after_current && generation_matches && queue_item_matches && !already_loaded
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StartResolveFailure {
+    Preserve,
+    Advanced,
+    AtQueueTail,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LookaheadResolveFailure {
+    Preserve,
+    Remove,
+}
+
+fn apply_start_resolve_failure(q: &mut QueueState, error: &ResolveError) -> StartResolveFailure {
+    if matches!(error, ResolveError::Transient | ResolveError::SignInRequired(_)) {
+        return StartResolveFailure::Preserve;
+    }
+    if q.current.saturating_add(1) >= q.items.len() {
+        return StartResolveFailure::AtQueueTail;
+    }
+    q.seek_to(q.current + 1);
+    q.lookahead_loaded = None;
+    StartResolveFailure::Advanced
+}
+
+fn lookahead_resolve_failure(error: &ResolveError) -> LookaheadResolveFailure {
+    if matches!(error, ResolveError::Transient | ResolveError::SignInRequired(_)) {
+        LookaheadResolveFailure::Preserve
+    } else {
+        LookaheadResolveFailure::Remove
+    }
+}
+
 fn queue_event_payload(q: &QueueState, unchanged: bool) -> serde_json::Value {
     if unchanged {
         serde_json::json!({
@@ -386,6 +503,112 @@ fn queue_event_payload(q: &QueueState, unchanged: bool) -> serde_json::Value {
             "sourceName": &q.source_name,
         })
     }
+}
+
+async fn persist_queue_snapshot(
+    queue: &Mutex<QueueState>,
+    serial: &Mutex<()>,
+    db: &Db,
+    last_persisted_fingerprint: &AtomicU64,
+    revision: &AtomicU64,
+    expected_revision: u64,
+) {
+    let _persist_guard = serial.lock().await;
+    if revision.load(Ordering::Acquire) != expected_revision {
+        return;
+    }
+    let (index_json, blob, persist_fp) = {
+        let q = queue.lock().await;
+        let fingerprint = queue_fingerprint(&q.items);
+        let index_json = serde_json::json!({
+            "current": q.current,
+            "playedFrom": q.played_from,
+            "repeat": q.repeat,
+            "fp": fingerprint.to_string(),
+        })
+        .to_string();
+        let persist_fp = persist_fingerprint(&q);
+        let changed = last_persisted_fingerprint.load(Ordering::Relaxed) != persist_fp;
+        let blob = changed.then(|| {
+            serde_json::json!({
+                "items": &q.items,
+                "current": q.current,
+                "playedFrom": q.played_from,
+                "repeat": q.repeat,
+                "shuffleOrig": &q.shuffle_orig,
+                "radioSeed": &q.radio_seed,
+                "sourceName": &q.source_name,
+                "radio": q.radio,
+            })
+            .to_string()
+        });
+        (index_json, blob, persist_fp)
+    };
+    if let Some(blob) = blob {
+        if let Err(error) = db.try_set_setting("queue_json", &blob) {
+            tracing::warn!(%error, "failed to persist queue snapshot");
+            return;
+        }
+        last_persisted_fingerprint.store(persist_fp, Ordering::Relaxed);
+    }
+    db.set_setting("queue_index", &index_json);
+}
+
+fn schedule_queue_persist(
+    queue: Arc<Mutex<QueueState>>,
+    serial: Arc<Mutex<()>>,
+    db: Arc<Db>,
+    last_persisted_fingerprint: Arc<AtomicU64>,
+    revision: Arc<AtomicU64>,
+    delay: std::time::Duration,
+) {
+    let expected_revision = revision.fetch_add(1, Ordering::AcqRel) + 1;
+    tokio::spawn(async move {
+        tokio::time::sleep(delay).await;
+        persist_queue_snapshot(
+            &queue,
+            &serial,
+            &db,
+            &last_persisted_fingerprint,
+            &revision,
+            expected_revision,
+        )
+        .await;
+    });
+}
+
+async fn flush_queue_snapshot(
+    queue: &Mutex<QueueState>,
+    serial: &Mutex<()>,
+    db: &Db,
+    last_persisted_fingerprint: &AtomicU64,
+    revision: &AtomicU64,
+) {
+    let expected_revision = revision.fetch_add(1, Ordering::AcqRel) + 1;
+    persist_queue_snapshot(
+        queue,
+        serial,
+        db,
+        last_persisted_fingerprint,
+        revision,
+        expected_revision,
+    )
+    .await;
+}
+
+fn advance_after_autoplay_extension(q: &mut QueueState, generation_matches: bool) -> bool {
+    if !generation_matches || q.current.saturating_add(1) >= q.items.len() {
+        return false;
+    }
+    q.current += 1;
+    q.lookahead_loaded = None;
+    true
+}
+
+fn seed_latest_position(latest_position: &AtomicU64, position: Option<f64>) -> Option<f64> {
+    let position = position.filter(|value| value.is_finite() && *value > 0.0)?;
+    latest_position.store(position.to_bits(), Ordering::Relaxed);
+    Some(position)
 }
 
 impl AppState {
@@ -453,6 +676,7 @@ impl AppState {
             Ok(json) => tidal_db.set_setting(TIDAL_AUTH_KEY, &json),
             Err(e) => tracing::error!(error = %e, "tidal: cannot serialize rotated auth"),
         });
+        let queue = Arc::new(Mutex::new(QueueState::default()));
         AppState {
             it,
             clients,
@@ -471,17 +695,21 @@ impl AppState {
             tidal,
             sc_meta: parking_lot::Mutex::new(std::collections::HashMap::new()),
             last_visitor_try: AtomicU64::new(0),
-            queue: Mutex::new(QueueState::default()),
+            queue: queue.clone(),
+            queue_persist: Arc::new(Mutex::new(())),
+            queue_persist_revision: Arc::new(AtomicU64::new(0)),
             is_playing: AtomicBool::new(false),
             generation: AtomicU64::new(0),
+            queue_epoch: AtomicU64::new(0),
             rate_epoch: AtomicU64::new(0),
             pending_seek: std::sync::Mutex::new(None),
             latest_position: AtomicU64::new(0),
             last_pos_persist: AtomicU64::new(0),
             last_media_push: AtomicU64::new(0),
             last_queue_fingerprint: AtomicU64::new(0),
-            last_persisted_fingerprint: AtomicU64::new(0),
+            last_persisted_fingerprint: Arc::new(AtomicU64::new(0)),
             stop_after_current: AtomicBool::new(false),
+            pending_user_loads: AtomicUsize::new(0),
             low_resource_mode: AtomicBool::new(low_resource_mode),
             audio_fx: parking_lot::RwLock::new(AudioFx::default()),
             spotify_stream: parking_lot::Mutex::new(None),
@@ -867,9 +1095,8 @@ impl AppState {
     pub fn settings_snapshot(&self) -> serde_json::Value {
         let map: serde_json::Map<String, serde_json::Value> = self
             .db
-            .all_settings()
+            .settings_for_keys(&UI_SETTINGS)
             .into_iter()
-            .filter(|(k, _)| UI_SETTINGS.contains(&k.as_str()))
             .map(|(k, v)| (k, serde_json::Value::String(v)))
             .collect();
         serde_json::Value::Object(map)
@@ -1008,16 +1235,24 @@ impl AppState {
         // 30 min and re-resolve after. Resolving fetches the track (transcodings + counts) then
         // picks an HLS transcoding; a cache hit above already returned without any of this.
         if let MediaRef::SoundCloudTrack(id) = media_ref {
-            let track = self
-                .soundcloud
-                .track(id)
-                .await
-                .map_err(|e| ResolveError::AllClientsFailed(format!("{video_id}: {e}")))?;
-            let url = self
-                .soundcloud
-                .stream_url(&track)
-                .await
-                .map_err(|e| ResolveError::AllClientsFailed(format!("{video_id}: {e}")))?;
+            let track = self.soundcloud.track(id).await.map_err(|e| match &e {
+                ryotunes_soundcloud::Error::Http(source) if is_transient_http_error(source) => {
+                    ResolveError::Transient
+                }
+                ryotunes_soundcloud::Error::Api { status } if is_transient_http_status(*status) => {
+                    ResolveError::Transient
+                }
+                _ => ResolveError::AllClientsFailed(format!("{video_id}: {e}")),
+            })?;
+            let url = self.soundcloud.stream_url(&track).await.map_err(|e| match &e {
+                ryotunes_soundcloud::Error::Http(source) if is_transient_http_error(source) => {
+                    ResolveError::Transient
+                }
+                ryotunes_soundcloud::Error::Api { status } if is_transient_http_status(*status) => {
+                    ResolveError::Transient
+                }
+                _ => ResolveError::AllClientsFailed(format!("{video_id}: {e}")),
+            })?;
             self.remember_sc_meta(video_id, &track);
             const SC_CACHE_SECS: i64 = 30 * 60;
             self.db.put_stream(
@@ -1062,6 +1297,12 @@ impl AppState {
             let stream = self.tidal.stream(id, want).await.map_err(|e| match e {
                 ryotunes_tidal::Error::SignedOut => {
                     ResolveError::SignInRequired("Sign in to TIDAL to play this".to_owned())
+                }
+                ryotunes_tidal::Error::Http(source) if is_transient_http_error(&source) => {
+                    ResolveError::Transient
+                }
+                ryotunes_tidal::Error::Api { status } if is_transient_http_status(status) => {
+                    ResolveError::Transient
                 }
                 e => ResolveError::AllClientsFailed(format!("{video_id}: {e}")),
             })?;
@@ -1294,6 +1535,7 @@ impl AppState {
             self.lt.suggest(song_to_track(&seed)).await;
             return;
         }
+        let pending_user_load = PendingUserLoad::new(&self.pending_user_loads);
         let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let video_id = seed.video_id.clone();
 
@@ -1306,8 +1548,10 @@ impl AppState {
             q.source_name = (!matches!(MediaRef::parse(&seed.video_id), MediaRef::Local(_)))
                 .then(|| format!("{} Radio", seed.title));
             q.items = vec![seed];
+            self.queue_epoch.fetch_add(1, Ordering::SeqCst);
             q.items.append(&mut carried);
             q.current = 0;
+            q.retried = None;
             q.played_from = 0; // new queue, nothing played in it yet
             q.lookahead_loaded = None;
             q.radio_seed = None; // single-song queue → autoplay re-seeds from the last track
@@ -1316,7 +1560,9 @@ impl AppState {
             q.shuffle_orig = q.shuffle_orig.is_some().then(|| q.items.clone());
         }
 
-        if !self.start_current(gen).await {
+        let started = self.start_current(gen).await;
+        drop(pending_user_load);
+        if !started {
             return;
         }
 
@@ -1403,8 +1649,9 @@ impl AppState {
         }
         // A mix has no "rest of the playlist" worth walking (see `is_mix`) — drop the token.
         let continuation = continuation.filter(|_| !is_mix(source_id.as_deref()));
+        let pending_user_load = PendingUserLoad::new(&self.pending_user_loads);
         let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        {
+        let queue_epoch = {
             let mut q = self.queue.lock().await;
             // Sticky across queues, or explicitly requested by a page Shuffle button.
             let keep_shuffled = q.shuffle_orig.is_some() || shuffle;
@@ -1420,6 +1667,7 @@ impl AppState {
             let carried = upcoming_queued(&q.items, q.current);
             q.items = items;
             q.current = start;
+            q.retried = None;
             q.lookahead_loaded = None;
             q.radio_seed = radio_seed_for(source_id);
             q.source_name = source_name;
@@ -1440,14 +1688,17 @@ impl AppState {
             for (k, item) in carried.into_iter().enumerate() {
                 q.items.insert(at + k, item);
             }
-        }
+            self.queue_epoch.fetch_add(1, Ordering::SeqCst) + 1
+        };
         // start_current emits now-playing + queue + persists; prime the gapless lookahead after.
-        if self.start_current(gen).await {
+        let started = self.start_current(gen).await;
+        drop(pending_user_load);
+        if started {
             self.prime_lookahead(gen).await;
         }
         if let Some(token) = continuation {
             let me = self.clone();
-            tokio::spawn(async move { me.fill_playlist(gen, token, Fill::Playing).await });
+            tokio::spawn(async move { me.fill_playlist(queue_epoch, token, Fill::Playing).await });
         }
     }
 
@@ -1585,6 +1836,7 @@ impl AppState {
         {
             let mut q = self.queue.lock().await;
             splice_radio_into(&mut q, items, seed, title);
+            self.queue_epoch.fetch_add(1, Ordering::SeqCst);
             // Whatever mpv had primed as the gapless next belongs to the old queue.
             if q.lookahead_loaded.take().is_some() {
                 let _ = self.player.clear_playlist();
@@ -1605,9 +1857,12 @@ impl AppState {
     /// ([`append_page`]), so the only track not drawn from the full playlist is the one already
     /// playing — and the walk is long finished before it ends.
     ///
-    /// Guarded by `gen`: if the user starts something else mid-walk, the pages are dropped rather
-    /// than appended to a queue they don't belong to. [`Fill`] says which queue the pages join.
-    async fn fill_playlist(self: &std::sync::Arc<Self>, gen: u64, mut token: String, fill: Fill) {
+    async fn fill_playlist(
+        self: &std::sync::Arc<Self>,
+        queue_epoch: u64,
+        mut token: String,
+        fill: Fill,
+    ) {
         // Note: ~5k tracks at 100/page. A bound so a playlist that keeps handing out tokens
         // can't walk forever; raise it if a real playlist ever hits the cap.
         const MAX_PAGES: usize = 50;
@@ -1627,7 +1882,7 @@ impl AppState {
                     break;
                 }
             };
-            if self.generation.load(Ordering::SeqCst) != gen {
+            if !queue_fill_is_current(queue_epoch, self.queue_epoch.load(Ordering::SeqCst)) {
                 return; // another queue owns the state now — don't touch it, don't persist
             }
             if page.items.is_empty() {
@@ -1644,6 +1899,9 @@ impl AppState {
             }
             {
                 let mut q = self.queue.lock().await;
+                if !queue_fill_is_current(queue_epoch, self.queue_epoch.load(Ordering::SeqCst)) {
+                    return;
+                }
                 append_page(&mut q, items, matches!(fill, Fill::Playing));
                 // An append can retarget a primed repeat-all wrap (index 0 → the new tail); drop
                 // the lookahead when it stops pointing at what plays next, same check as
@@ -1660,7 +1918,9 @@ impl AppState {
                 last_emit = Some(std::time::Instant::now());
                 self.emit_queue().await;
             }
-            self.prime_lookahead(gen).await;
+            if self.pending_user_loads.load(Ordering::SeqCst) == 0 {
+                self.prime_lookahead(self.generation.load(Ordering::SeqCst)).await;
+            }
             match page.continuation {
                 Some(next) => token = next,
                 None => break,
@@ -1669,6 +1929,9 @@ impl AppState {
         // Persist/broadcast once at the end, not per page: the queue JSON grows with every page and
         // nothing else reads it mid-walk.
         if pages > 0 {
+            if !queue_fill_is_current(queue_epoch, self.queue_epoch.load(Ordering::SeqCst)) {
+                return;
+            }
             tracing::info!(pages, "playlist fill appended pages");
             self.emit_queue().await; // whatever the throttle above held back
             self.persist_queue().await;
@@ -1722,16 +1985,19 @@ impl AppState {
             self.emit_guest_hint(); // guest playback is host-driven
             return;
         }
+        let pending_user_load = PendingUserLoad::new(&self.pending_user_loads);
         let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         {
             let mut q = self.queue.lock().await;
             if index >= q.items.len() {
                 return;
             }
-            q.seek_to(index);
+            q.begin_user_play(index);
             q.lookahead_loaded = None;
         }
-        if self.start_current(gen).await {
+        let started = self.start_current(gen).await;
+        drop(pending_user_load);
+        if started {
             self.prime_lookahead(gen).await;
         }
     }
@@ -1744,6 +2010,10 @@ impl AppState {
     pub async fn on_track_ended(self: &std::sync::Arc<Self>) {
         if self.lt.is_guest().await {
             return; // the host drives track changes for guests; don't auto-advance locally
+        }
+        if !track_end_allowed(self.pending_user_loads.load(Ordering::SeqCst)) {
+            tracing::debug!("ignoring track end while a user-started resolve is pending");
+            return;
         }
         // "Stop after current" is deliberately checked before queue mutation/autoplay. Enabling it
         // also clears mpv's primed lookahead, so EOF cannot race into the next URL before this event
@@ -1758,6 +2028,10 @@ impl AppState {
         }
         let (has_next, primed) = {
             let mut q = self.queue.lock().await;
+            if !track_end_allowed(self.pending_user_loads.load(Ordering::SeqCst)) {
+                tracing::debug!("ignoring track end while a user-started resolve is pending");
+                return;
+            }
             match next_index(q.items.len(), q.current, q.repeat) {
                 Some(next) => {
                     let primed = q.lookahead_loaded == Some(next);
@@ -1777,12 +2051,14 @@ impl AppState {
             tokio::spawn(async move {
                 let gen = me.generation.fetch_add(1, Ordering::SeqCst) + 1;
                 if me.extend_queue_radio(gen).await > 0 {
-                    {
+                    let advanced = {
                         let mut q = me.queue.lock().await;
-                        q.current += 1; // the first appended track
-                        q.lookahead_loaded = None; // start_current's loadfile replaces mpv's playlist
-                    }
-                    if me.start_current(gen).await {
+                        advance_after_autoplay_extension(
+                            &mut q,
+                            me.generation.load(Ordering::SeqCst) == gen,
+                        )
+                    };
+                    if advanced && me.start_current(gen).await {
                         me.prime_lookahead(gen).await;
                     }
                 } else {
@@ -1811,7 +2087,10 @@ impl AppState {
             // advance into.
             self.queue.lock().await.lookahead_loaded = None;
             if self.start_current(gen).await {
-                self.prime_lookahead(gen).await;
+                let me = self.clone();
+                tokio::spawn(async move {
+                    me.prime_lookahead(gen).await;
+                });
             }
             return;
         }
@@ -1887,7 +2166,10 @@ impl AppState {
                 tracing::info!(video_id = %vid, "retrying failed track via fallback clients");
                 let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
                 if self.start_current(gen).await {
-                    self.prime_lookahead(gen).await;
+                    let me = self.clone();
+                    tokio::spawn(async move {
+                        me.prime_lookahead(gen).await;
+                    });
                 }
                 return true;
             }
@@ -1918,15 +2200,13 @@ impl AppState {
             match resolved {
                 Ok(d) => break (item, d),
                 // A deleted local file is gone for good, so it leaves the queue outright rather
-                // than being skipped over — a row that can only ever fail again is noise. Every
-                // other failure is transient in principle (network, region, a cipher self-heal),
-                // so those keep their place.
+                // than being skipped over — a row that can only ever fail again is noise.
                 Err(ResolveError::LocalMissing(_)) => {
                     let exhausted = {
                         let mut q = self.queue.lock().await;
                         let cur = q.current;
                         if cur < q.items.len() {
-                            q.items.remove(cur);
+                            let _ = remove_queue_entry(&mut q, cur);
                         }
                         q.lookahead_loaded = None;
                         // `current` now points at what followed it. When it was the tail, step
@@ -1948,26 +2228,34 @@ impl AppState {
                     }
                 }
                 Err(e) => {
-                    // A provider stream that needs the user signed in is not "unavailable":
-                    // skipping past it row-by-row turns a whole Spotify queue into a storm of
-                    // "Skipped (unavailable)" toasts and hides the one action that fixes it.
-                    // Stop the queue on the spot and say what is actually wrong.
-                    if let ResolveError::SignInRequired(message) = &e {
-                        tracing::warn!(video_id = item.video_id, message, "playback needs sign-in");
-                        self.emit_error(&item.video_id, message);
+                    let failure_action = {
+                        let mut q = self.queue.lock().await;
+                        apply_start_resolve_failure(&mut q, &e)
+                    };
+                    if failure_action == StartResolveFailure::Preserve {
+                        if let ResolveError::SignInRequired(message) = &e {
+                            tracing::warn!(
+                                video_id = item.video_id,
+                                message,
+                                "playback needs sign-in"
+                            );
+                            self.emit_error(&item.video_id, message);
+                            return false;
+                        }
+                        tracing::warn!(
+                            video_id = item.video_id,
+                            "temporary network failure; keeping queue position"
+                        );
+                        let _ = self.player.stop();
+                        self.emit_queue().await;
+                        self.persist_queue().await;
+                        self.emit_error(&item.video_id, &e.to_string());
                         return false;
                     }
-                    let mut q = self.queue.lock().await;
-                    // Deliberately ignores repeat-all: wrapping the unplayable-skip would spin
-                    // forever on a queue where nothing resolves. Skips stop at the tail.
-                    if q.current + 1 >= q.items.len() {
-                        drop(q);
+                    if failure_action == StartResolveFailure::AtQueueTail {
                         self.emit_error(&item.video_id, &e.to_string()); // nothing left to skip to
                         return false;
                     }
-                    q.current += 1;
-                    q.lookahead_loaded = None;
-                    drop(q);
                     match &e {
                         ResolveError::NoMatch(message) => {
                             self.emit_notice(&format!("Skipped: {message}"))
@@ -2084,7 +2372,13 @@ impl AppState {
     /// waterfall fails again on the event pump (and used to wedge until a manual skip).
     /// Note: at most 3 removals per prime so a network outage can't eat the whole queue.
     async fn prime_lookahead(self: &std::sync::Arc<Self>, gen: u64) {
+        if self.stop_after_current.load(Ordering::SeqCst) {
+            return;
+        }
         for _ in 0..3 {
+            if self.stop_after_current.load(Ordering::SeqCst) {
+                return;
+            }
             let next_idx = {
                 let q = self.queue.lock().await;
                 // Repeat-one primes nothing: mpv loops the file itself (next_index → None).
@@ -2117,6 +2411,11 @@ impl AppState {
                     return;
                 }
                 Err(e) => {
+                    if lookahead_resolve_failure(&e) == LookaheadResolveFailure::Preserve {
+                        tracing::warn!(video_id = %next_video, error = %e, "lookahead resolve stopped without changing the queue");
+                        self.emit_error(&next_video, &e.to_string());
+                        return;
+                    }
                     tracing::warn!(video_id = %next_video, error = %e, "lookahead resolve failed — dropping from queue");
                     if self.generation.load(Ordering::SeqCst) != gen {
                         return;
@@ -2151,24 +2450,14 @@ impl AppState {
             return;
         }
         let mut q = self.queue.lock().await;
-        // The queue can change under a resolve (a guest add inserts at current+1) — enqueueing
-        // then would gaplessly play the wrong song. Verify the slot still holds the same track.
-        if q.items.get(next_idx).map(|i| i.video_id != next_video).unwrap_or(true) {
-            tracing::debug!(index = next_idx, "queue changed during lookahead resolve — dropped");
-            return;
-        }
-        // Another prime already claimed this slot while we resolved. Two run concurrently at the
-        // autoplay trigger point — `start_current` spawns `extend_queue_radio` (which primes after
-        // extending) and its caller primes right after, both on the same generation, so the
-        // pre-resolve "already primed" check in `prime_lookahead` can't see the other one. Appending
-        // again leaves a *duplicate* entry in mpv's playlist, and since the queue advances one index
-        // per end-file, that offsets mpv from `current` for the rest of the session: the dup replays
-        // while the UI shows the track after it.
-        if q.lookahead_loaded == Some(next_idx) {
-            tracing::debug!(
-                index = next_idx,
-                "lookahead already primed by a concurrent resolve — dropped"
-            );
+        let allowed = can_enqueue_lookahead(
+            self.stop_after_current.load(Ordering::SeqCst),
+            self.generation.load(Ordering::SeqCst) == gen,
+            q.items.get(next_idx).is_some_and(|item| item.video_id == next_video),
+            q.lookahead_loaded == Some(next_idx),
+        );
+        if !allowed {
+            tracing::debug!(index = next_idx, "lookahead enqueue no longer allowed");
             return;
         }
         // Headers are global in mpv; the direct-URL clients need none beyond UA, which the
@@ -2456,6 +2745,7 @@ impl AppState {
     /// Explicit Quit teardown. Close-to-tray deliberately does NOT use this: a paused loaded track
     /// must remain resumable from MPRIS/QS while the window is hibernated.
     pub async fn shutdown_for_quit(&self) {
+        self.flush_queue().await;
         self.flush_position();
         let _ = self.player.stop();
         // Tear down any live Spotify stream + its watcher; nothing resumes librespot after Quit.
@@ -2887,49 +3177,27 @@ impl AppState {
     /// Persist the queue so a restart can restore it losslessly (UI state §state). Called
     /// whenever the queue changes or advances.
     ///
-    /// The blob is 526 bytes per track (measured), so a 5,000-track queue is a ~2.6 MB
-    /// synchronous write, and the advance path calls this on every single track. On an advance
-    /// the rows are identical and only the pointer moved, so that case writes ~40 bytes to
-    /// `queue_index` instead. `queue_index` is written every time, blob or not, and carries the
-    /// fingerprint of the rows it was true for, so `restore_queue` can tell a fresher pointer from
-    /// one left over from a different item list.
+    /// Coalesce queue writes for 250 ms so bursts of edits persist only their final snapshot.
     async fn persist_queue(&self) {
-        let (index_json, blob) = {
-            let q = self.queue.lock().await;
-            let fingerprint = queue_fingerprint(&q.items);
-            let index_json = serde_json::json!({
-                "current": q.current,
-                "playedFrom": q.played_from,
-                "repeat": q.repeat,
-                // Which item list these numbers were true for. `queue_json` and `queue_index` are
-                // two separate writes, so a kill between them, or two `persist_queue` calls
-                // landing out of order, can pair a pointer with rows it was never valid for.
-                // `restore_queue` checks this before trusting any of it.
-                "fp": fingerprint.to_string(),
-            })
-            .to_string();
-            let persist_fp = persist_fingerprint(&q);
-            let changed =
-                self.last_persisted_fingerprint.swap(persist_fp, Ordering::Relaxed) != persist_fp;
-            let blob = changed.then(|| {
-                serde_json::json!({
-                    "items": &q.items,
-                    "current": q.current,
-                    "playedFrom": q.played_from,
-                    "repeat": q.repeat,
-                    "shuffleOrig": &q.shuffle_orig,
-                    "radioSeed": &q.radio_seed,
-                    "sourceName": &q.source_name,
-                    "radio": q.radio,
-                })
-                .to_string()
-            });
-            (index_json, blob)
-        };
-        if let Some(blob) = blob {
-            self.db.set_setting("queue_json", &blob);
-        }
-        self.db.set_setting("queue_index", &index_json);
+        schedule_queue_persist(
+            self.queue.clone(),
+            self.queue_persist.clone(),
+            self.db.clone(),
+            self.last_persisted_fingerprint.clone(),
+            self.queue_persist_revision.clone(),
+            std::time::Duration::from_millis(250),
+        );
+    }
+
+    pub async fn flush_queue(&self) {
+        flush_queue_snapshot(
+            &self.queue,
+            &self.queue_persist,
+            &self.db,
+            &self.last_persisted_fingerprint,
+            &self.queue_persist_revision,
+        )
+        .await;
     }
 
     /// Restore the last session's queue on startup — paused, not autoplaying (UI state). The
@@ -2965,15 +3233,10 @@ impl AppState {
             saved.get("sourceName").and_then(|v| v.as_str()).map(str::to_owned);
         let radio = saved.get("radio").and_then(|v| v.as_bool()).unwrap_or(false);
         // `queue_index` is rewritten on every persist while `queue_json` is only rewritten when
-        // the rows change, so on an advance it is the fresher of the two. But the two are separate
-        // writes: a kill between them, or two `persist_queue` calls landing out of order (a
-        // background playlist fill racing a track advance), can leave a `queue_index` on disk that
-        // was computed against a different item list than the one in `queue_json` now. Trusting it
-        // blindly would pair a pointer with rows it was never valid for and `.min(items.len() - 1)`
-        // would turn that into a plausible-looking wrong track instead of anything visible. The
-        // `fp` stamp is what the index was true for; only apply it when it still matches what we
-        // just parsed. A mismatch (or a database written before the stamp existed) falls back to
-        // the blob's own current/playedFrom/repeat, which is exactly today's behaviour.
+        // the rows change, so on an advance it is the fresher of the two. The persistence mutex
+        // serializes those writes; the `fp` stamp additionally protects against a kill between
+        // the separate `queue_json` and `queue_index` writes. A mismatch (or a database written
+        // before the stamp existed) falls back to the blob's own current/playedFrom/repeat.
         let items_fp = queue_fingerprint(&items).to_string();
         if let Some(idx) = self
             .db
@@ -2993,7 +3256,7 @@ impl AppState {
             }
         }
         let pos = self.db.get_setting("queue_position").and_then(|s| s.parse::<f64>().ok());
-        if let Some(p) = pos.filter(|p| *p > 0.0) {
+        if let Some(p) = seed_latest_position(&self.latest_position, pos) {
             *self.pending_seek.lock().unwrap() = Some((items[current].video_id.clone(), p));
         }
         {
@@ -3001,6 +3264,8 @@ impl AppState {
             q.current = current;
             q.played_from = played_from;
             q.items = items;
+            self.queue_epoch.fetch_add(1, Ordering::SeqCst);
+            q.retried = None;
             q.repeat = repeat;
             q.shuffle_orig = shuffle_orig;
             q.radio_seed = radio_seed;
@@ -3180,7 +3445,9 @@ impl AppState {
             let mut items = vec![track_to_song(&track)];
             items.extend(upcoming.iter().map(track_to_song));
             q.items = items;
+            self.queue_epoch.fetch_add(1, Ordering::SeqCst);
             q.current = 0;
+            q.retried = None;
             q.played_from = 0; // the host's queue starts at the track it sent; no local history
             q.lookahead_loaded = None;
             q.shuffle_orig = None; // host rebuilt the queue — local shuffle snapshot is stale
@@ -3197,23 +3464,22 @@ impl AppState {
         if self.generation.load(Ordering::SeqCst) != gen {
             return; // superseded by a newer sync
         }
+        let start_at =
+            listen_together_start_position(position_ms, playing, t0.elapsed().as_millis() as i64)
+                .filter(|_| {
+                    !crate::radio::is_radio_id(&track.id)
+                        && !crate::spotify::streams_via_fifo(&track.id)
+                });
+        let mpv_options = with_resume_position(&data.mpv_options, start_at);
         if let Err(e) = self.player.load(
             &data.stream_url,
             &data.headers,
             loudness_gain(data.loudness_db),
             &media_title(&track.title, &track.artist),
-            &data.mpv_options,
+            &mpv_options,
         ) {
             self.emit_error(&track.id, &e.to_string());
             return;
-        }
-        // Seek first (mpv queues it until the file loads), then set play/pause — avoids a blip of
-        // audio at 0 before the seek lands.
-        let target_ms =
-            if playing { position_ms + t0.elapsed().as_millis() as i64 } else { position_ms };
-        let pos = target_ms as f64 / 1000.0;
-        if pos > 0.5 {
-            let _ = self.player.seek(pos);
         }
         let _ = if playing { self.player.play() } else { self.player.pause() };
         if let Some(item) = self.current_item().await {
@@ -3491,13 +3757,12 @@ impl AppState {
                     .collect()
             }
         };
-        self.insert_queued(items, next, from.clone()).await;
+        let queue_epoch = self.insert_queued(items, next, from.clone()).await;
         if let Some(token) = continuation {
-            // After `insert_queued`: an add to an empty queue starts playback, which bumps the
-            // generation the walk has to match.
-            let gen = self.generation.load(Ordering::SeqCst);
             let me = self.clone();
-            tokio::spawn(async move { me.fill_playlist(gen, token, Fill::Queued(from)).await });
+            tokio::spawn(
+                async move { me.fill_playlist(queue_epoch, token, Fill::Queued(from)).await },
+            );
         }
     }
 
@@ -3520,9 +3785,9 @@ impl AppState {
         mut items: Vec<SongItem>,
         next: bool,
         from: Option<String>,
-    ) {
+    ) -> u64 {
         if items.is_empty() {
-            return;
+            return self.queue_epoch.load(Ordering::SeqCst);
         }
         for item in &mut items {
             item.queued = next;
@@ -3530,7 +3795,7 @@ impl AppState {
             item.queued_from = from.clone();
         }
         let dedupe = self.db.get_setting("prevent_duplicates").as_deref() == Some("true");
-        let was_empty = {
+        let (was_empty, queue_epoch) = {
             let mut q = self.queue.lock().await;
             let was_empty = q.items.is_empty();
             let before = q.items.get(q.current + 1).map(|i| i.video_id.clone());
@@ -3590,14 +3855,14 @@ impl AppState {
                 q.lookahead_loaded = None;
                 let _ = self.player.clear_playlist();
             }
-            was_empty
+            (was_empty, self.queue_epoch.load(Ordering::SeqCst))
         };
         // Nothing was playing and nothing was queued: an add is the whole queue, so start it —
         // otherwise the tracks sit there paused and the click looks like it did nothing.
         if was_empty {
             self.play_index(0).await; // emits + persists + primes on its way
             self.lt_broadcast_queue().await;
-            return;
+            return queue_epoch;
         }
         self.emit_queue().await;
         self.persist_queue().await;
@@ -3605,6 +3870,7 @@ impl AppState {
         // (no lookahead existed because nothing was next). No-op when still primed correctly.
         self.prime_lookahead(self.generation.load(Ordering::SeqCst)).await;
         self.lt_broadcast_queue().await;
+        queue_epoch
     }
 
     /// Remove an upcoming track from the queue (host's ✕ on guest adds; also plain local queue
@@ -3619,7 +3885,7 @@ impl AppState {
             if index >= q.items.len() || index == q.current {
                 return;
             }
-            q.items.remove(index);
+            let _ = remove_queue_entry(&mut q, index);
             if index < q.current {
                 q.current -= 1;
                 // Removing from in front of the played run shifts it; removing from inside it just
@@ -3704,15 +3970,7 @@ impl AppState {
         }
         {
             let mut q = self.queue.lock().await;
-            let cur = q.current;
-            let before = q.items.len();
-            let mut i = 0;
-            q.items.retain(|item| {
-                let keep = i <= cur || !(item.queued || item.queued_end);
-                i += 1;
-                keep
-            });
-            if q.items.len() == before {
+            if clear_queued_entries(&mut q) == 0 {
                 return; // nothing was queued — don't touch the lookahead
             }
             // Indices shifted — a primed lookahead may point at the wrong slot. Drop it
@@ -4101,6 +4359,17 @@ fn parse_duration_ms(s: Option<&str>) -> i64 {
     secs * 1000
 }
 
+fn is_transient_http_error(error: &reqwest::Error) -> bool {
+    error.is_connect()
+        || error.is_timeout()
+        || error.is_body()
+        || error.status().is_some_and(|status| is_transient_http_status(status.as_u16()))
+}
+
+fn is_transient_http_status(status: u16) -> bool {
+    status == 408 || status == 429 || (500..600).contains(&status)
+}
+
 fn format_duration(ms: i64) -> String {
     let total = ms / 1000;
     match total / 3600 {
@@ -4233,6 +4502,13 @@ fn with_resume_position(options: &[String], resume_at: Option<f64>) -> Vec<Strin
         options.push(format!("start={pos:.3}"));
     }
     options
+}
+
+fn listen_together_start_position(position_ms: i64, playing: bool, elapsed_ms: i64) -> Option<f64> {
+    let target_ms =
+        if playing { position_ms.saturating_add(elapsed_ms.max(0)) } else { position_ms };
+    let position = target_ms as f64 / 1000.0;
+    (position > 0.5).then_some(position)
 }
 
 /// Loudness target, matching YouTube Music's own player rather than the video site's -14.
@@ -4455,18 +4731,240 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::{
-        append_page, autoplay_tail_near, backfill_metadata, drop_duplicates, enqueue_at,
-        format_duration, guest_insert_index, is_mix, loudness_gain, media_title, merge_radio,
-        next_index, parse_duration_ms, persist_fingerprint, queue_event_payload, queue_fingerprint,
-        radio_seed_for, read_personal, shuffle_new_queue, shuffle_upcoming, splice_radio_into,
-        spotify_mpv_options, unshuffled, upcoming_queued, validate_personal_blob,
-        with_resume_position, QueueState, RepeatMode, PERSONAL_JSON_KEY,
+        advance_after_autoplay_extension, append_page, apply_start_resolve_failure,
+        autoplay_tail_near, backfill_metadata, can_enqueue_lookahead, clear_queued_entries,
+        drop_duplicates, enqueue_at, flush_queue_snapshot, format_duration, guest_insert_index,
+        is_mix, is_transient_http_status, listen_together_start_position,
+        lookahead_resolve_failure, loudness_gain, media_title, merge_radio, next_index,
+        parse_duration_ms, persist_fingerprint, persist_queue_snapshot, queue_event_payload,
+        queue_fill_is_current, queue_fingerprint, radio_seed_for, read_personal,
+        remove_queue_entry, schedule_queue_persist, seed_latest_position, shuffle_new_queue,
+        shuffle_upcoming, splice_radio_into, spotify_mpv_options, track_end_allowed, unshuffled,
+        upcoming_queued, validate_personal_blob, with_resume_position, LookaheadResolveFailure,
+        PendingUserLoad, QueueState, RepeatMode, ResolveError, StartResolveFailure,
+        PERSONAL_JSON_KEY,
     };
     use crate::db::Db;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use tokio::sync::Mutex;
 
     #[test]
     fn media_metadata_uses_the_omni_product_name_when_track_fields_are_empty() {
         assert_eq!(media_title("", ""), "Ryotunes Omni");
+    }
+
+    #[tokio::test]
+    async fn queue_persistence_debounces_bursts_and_flushes_on_demand() {
+        let db = std::sync::Arc::new(Db::open(std::path::Path::new(":memory:")).unwrap());
+        let queue = std::sync::Arc::new(tokio::sync::Mutex::new(QueueState {
+            items: vec![innertube::SongItem { video_id: "first".into(), ..Default::default() }],
+            ..Default::default()
+        }));
+        let serial = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+        let last_persisted_fingerprint = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let revision = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+
+        schedule_queue_persist(
+            queue.clone(),
+            serial.clone(),
+            db.clone(),
+            last_persisted_fingerprint.clone(),
+            revision.clone(),
+            std::time::Duration::from_millis(80),
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        queue.lock().await.items =
+            vec![innertube::SongItem { video_id: "latest".into(), ..Default::default() }];
+        schedule_queue_persist(
+            queue.clone(),
+            serial.clone(),
+            db.clone(),
+            last_persisted_fingerprint.clone(),
+            revision.clone(),
+            std::time::Duration::from_millis(80),
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(db.get_setting("queue_json").is_none());
+
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        let saved: serde_json::Value =
+            serde_json::from_str(&db.get_setting("queue_json").unwrap()).unwrap();
+        assert_eq!(saved["items"][0]["video_id"], "latest");
+
+        queue.lock().await.items =
+            vec![innertube::SongItem { video_id: "flushed".into(), ..Default::default() }];
+        schedule_queue_persist(
+            queue.clone(),
+            serial.clone(),
+            db.clone(),
+            last_persisted_fingerprint.clone(),
+            revision.clone(),
+            std::time::Duration::from_secs(5),
+        );
+        flush_queue_snapshot(&queue, &serial, &db, &last_persisted_fingerprint, &revision).await;
+
+        let saved: serde_json::Value =
+            serde_json::from_str(&db.get_setting("queue_json").unwrap()).unwrap();
+        assert_eq!(saved["items"][0]["video_id"], "flushed");
+    }
+
+    #[tokio::test]
+    async fn failed_queue_write_keeps_fingerprint_dirty_for_retry() {
+        let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+        let queue = Mutex::new(QueueState {
+            items: vec![innertube::SongItem { video_id: "retry".into(), ..Default::default() }],
+            ..Default::default()
+        });
+        let serial = Mutex::new(());
+        let last_persisted_fingerprint = AtomicU64::new(0);
+        let revision = AtomicU64::new(1);
+        let expected_fingerprint = persist_fingerprint(&*queue.lock().await);
+
+        db.fail_queue_json_writes_for_test(true).unwrap();
+        persist_queue_snapshot(&queue, &serial, &db, &last_persisted_fingerprint, &revision, 1)
+            .await;
+
+        assert!(db.get_setting("queue_json").is_none());
+        assert_ne!(last_persisted_fingerprint.load(Ordering::Relaxed), expected_fingerprint);
+
+        db.fail_queue_json_writes_for_test(false).unwrap();
+        persist_queue_snapshot(&queue, &serial, &db, &last_persisted_fingerprint, &revision, 1)
+            .await;
+
+        assert!(db.get_setting("queue_json").is_some());
+        assert_eq!(last_persisted_fingerprint.load(Ordering::Relaxed), expected_fingerprint);
+    }
+
+    #[test]
+    fn a_stale_track_end_is_ignored_during_a_user_started_resolve() {
+        let pending = AtomicUsize::new(0);
+        {
+            let _load = PendingUserLoad::new(&pending);
+            assert!(!track_end_allowed(pending.load(Ordering::SeqCst)));
+        }
+        assert!(track_end_allowed(pending.load(Ordering::SeqCst)));
+    }
+
+    #[test]
+    fn playlist_fill_survives_playback_generation_changes_but_not_queue_replacement() {
+        let generation = AtomicU64::new(7);
+        let queue_epoch = AtomicU64::new(3);
+        let fill_epoch = queue_epoch.load(Ordering::SeqCst);
+
+        generation.fetch_add(1, Ordering::SeqCst);
+        assert!(queue_fill_is_current(fill_epoch, queue_epoch.load(Ordering::SeqCst)));
+
+        queue_epoch.fetch_add(1, Ordering::SeqCst);
+        assert!(!queue_fill_is_current(fill_epoch, queue_epoch.load(Ordering::SeqCst)));
+    }
+
+    #[test]
+    fn stale_autoplay_extension_cannot_advance_a_replaced_queue() {
+        let mut queue = QueueState {
+            items: vec![
+                innertube::SongItem { video_id: "chosen".into(), ..Default::default() },
+                innertube::SongItem { video_id: "next".into(), ..Default::default() },
+            ],
+            current: 0,
+            lookahead_loaded: Some(1),
+            ..Default::default()
+        };
+        assert!(!advance_after_autoplay_extension(&mut queue, false));
+        assert_eq!(queue.current, 0);
+        assert_eq!(queue.lookahead_loaded, Some(1));
+    }
+
+    #[test]
+    fn restored_position_seeds_the_value_flushed_on_exit() {
+        let latest_position = AtomicU64::new(0);
+        assert_eq!(seed_latest_position(&latest_position, Some(83.4)), Some(83.4));
+        assert_eq!(f64::from_bits(latest_position.load(Ordering::Relaxed)), 83.4);
+        assert_eq!(seed_latest_position(&latest_position, Some(f64::INFINITY)), None);
+        assert_eq!(f64::from_bits(latest_position.load(Ordering::Relaxed)), 83.4);
+    }
+
+    #[test]
+    fn stop_after_current_prevents_a_concurrent_lookahead_enqueue() {
+        assert!(!can_enqueue_lookahead(true, true, true, false));
+        assert!(can_enqueue_lookahead(false, true, true, false));
+        assert!(!can_enqueue_lookahead(false, false, true, false));
+        assert!(!can_enqueue_lookahead(false, true, false, false));
+        assert!(!can_enqueue_lookahead(false, true, true, true));
+    }
+
+    #[test]
+    fn transient_http_statuses_are_not_treated_as_unplayable_tracks() {
+        for status in [408, 429, 500, 503, 599] {
+            assert!(is_transient_http_status(status));
+        }
+        for status in [400, 401, 403, 404] {
+            assert!(!is_transient_http_status(status));
+        }
+    }
+
+    #[test]
+    fn simulated_outage_during_queue_start_stops_without_skipping() {
+        let outage = Result::<(), _>::Err(ResolveError::Transient).unwrap_err();
+        for error in [outage, ResolveError::SignInRequired("Sign in".to_owned())] {
+            let mut queue = QueueState {
+                items: vec![
+                    innertube::SongItem { video_id: "current".into(), ..Default::default() },
+                    innertube::SongItem { video_id: "next".into(), ..Default::default() },
+                ],
+                current: 0,
+                lookahead_loaded: Some(1),
+                ..Default::default()
+            };
+            assert_eq!(
+                apply_start_resolve_failure(&mut queue, &error),
+                StartResolveFailure::Preserve
+            );
+            assert_eq!(queue.current, 0);
+            assert_eq!(queue.items[queue.current].video_id, "current");
+            assert_eq!(queue.lookahead_loaded, Some(1));
+        }
+
+        let mut queue = QueueState {
+            items: vec![
+                innertube::SongItem { video_id: "unplayable".into(), ..Default::default() },
+                innertube::SongItem { video_id: "next".into(), ..Default::default() },
+            ],
+            current: 0,
+            lookahead_loaded: Some(1),
+            ..Default::default()
+        };
+        assert_eq!(
+            apply_start_resolve_failure(
+                &mut queue,
+                &ResolveError::AllClientsFailed("unplayable".to_owned())
+            ),
+            StartResolveFailure::Advanced
+        );
+        assert_eq!(queue.current, 1);
+        assert_eq!(queue.items[queue.current].video_id, "next");
+        assert_eq!(queue.lookahead_loaded, None);
+    }
+
+    #[test]
+    fn simulated_outage_during_lookahead_keeps_the_queued_track() {
+        let outage = Result::<(), _>::Err(ResolveError::Transient).unwrap_err();
+        for error in [outage, ResolveError::SignInRequired("Sign in".to_owned())] {
+            let queue = QueueState {
+                items: vec![
+                    innertube::SongItem { video_id: "current".into(), ..Default::default() },
+                    innertube::SongItem { video_id: "lookahead".into(), ..Default::default() },
+                ],
+                current: 0,
+                ..Default::default()
+            };
+            assert_eq!(lookahead_resolve_failure(&error), LookaheadResolveFailure::Preserve);
+            assert_eq!(queue.current, 0);
+            assert_eq!(queue.items[1].video_id, "lookahead");
+        }
+        assert_eq!(
+            lookahead_resolve_failure(&ResolveError::AllClientsFailed("video".to_owned())),
+            LookaheadResolveFailure::Remove
+        );
     }
 
     #[test]
@@ -4520,6 +5018,61 @@ mod tests {
         assert_ne!(
             queue_fingerprint(&a).to_string(),
             queue_fingerprint(&[row("a"), row("b")]).to_string()
+        );
+    }
+
+    #[test]
+    fn queue_navigation_rearms_track_retry_after_a_track_change() {
+        let mut queue = QueueState { current: 1, retried: Some("b".into()), ..Default::default() };
+        queue.seek_to(1);
+        assert_eq!(queue.retried.as_deref(), Some("b"));
+        queue.seek_to(2);
+        assert_eq!(queue.retried, None);
+        queue.retried = Some("c".into());
+        queue.begin_user_play(2);
+        assert_eq!(queue.retried, None);
+    }
+
+    #[test]
+    fn removing_items_updates_the_shuffle_snapshot() {
+        let row = |id: &str, queued: bool| innertube::SongItem {
+            video_id: id.into(),
+            queued,
+            ..Default::default()
+        };
+        let mut queue = QueueState {
+            items: vec![row("playing", false), row("queued", true), row("album", false)],
+            current: 0,
+            shuffle_orig: Some(vec![
+                row("album", false),
+                row("playing", false),
+                row("queued", true),
+            ]),
+            ..Default::default()
+        };
+        assert_eq!(remove_queue_entry(&mut queue, 1).unwrap().video_id, "queued");
+        assert_eq!(
+            queue
+                .shuffle_orig
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(|item| item.video_id.as_str())
+                .collect::<Vec<_>>(),
+            ["album", "playing"]
+        );
+        queue.items.push(row("queued-end", true));
+        queue.shuffle_orig.as_mut().unwrap().push(row("queued-end", true));
+        assert_eq!(clear_queued_entries(&mut queue), 1);
+        assert_eq!(
+            queue
+                .shuffle_orig
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(|item| item.video_id.as_str())
+                .collect::<Vec<_>>(),
+            ["album", "playing"]
         );
     }
 
@@ -5237,6 +5790,18 @@ mod tests {
         for nothing in [None, Some(0.0), Some(-3.0), Some(f64::NAN), Some(f64::INFINITY)] {
             assert_eq!(with_resume_position(&options, nothing), options, "{nothing:?}");
         }
+    }
+
+    #[test]
+    fn a_paused_listen_together_guest_loads_at_the_host_position() {
+        let start_at = listen_together_start_position(42_125, false, 1_200);
+        assert_eq!(with_resume_position(&[], start_at), vec!["start=42.125"]);
+    }
+
+    #[test]
+    fn a_playing_listen_together_guest_compensates_for_resolve_time() {
+        assert_eq!(listen_together_start_position(42_125, true, 1_200), Some(43.325));
+        assert_eq!(listen_together_start_position(400, false, 0), None);
     }
 
     // Real Spotify playback needs a Premium session and the librespot pipe backend, which can't run

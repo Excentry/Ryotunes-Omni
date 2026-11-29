@@ -199,11 +199,9 @@
 		{#if artist.thumbnail}
 			<img src={thumb(artist.thumbnail, 640)} alt="" class="absolute inset-0 h-full w-full object-cover" />
 		{/if}
-		<div
-			class="absolute inset-0 bg-gradient-to-t from-background via-background/60 to-background/10"
-		></div>
+		{#if artist.thumbnail}<div class="artist-banner-scrim absolute inset-0" aria-hidden="true"></div>{/if}
 		<div class="relative max-w-3xl p-8">
-			<h1 class="font-heading text-5xl font-bold tracking-tight drop-shadow-lg">{artist.name}</h1>
+			<h1 class="font-heading text-5xl font-bold tracking-tight">{artist.name}</h1>
 			{#if artist.subscribers || artist.monthlyListeners}
 				<p class="mt-2 text-sm text-muted-foreground">
 					{#if artist.subscribers}{artist.subscribers}{/if}
@@ -212,7 +210,7 @@
 				</p>
 			{/if}
 			{#if artist.description}
-				<p class="mt-3 max-w-2xl text-sm text-foreground/80 {expanded ? '' : 'line-clamp-2'}">
+				<p class="mt-3 max-w-2xl text-sm text-foreground {expanded ? '' : 'line-clamp-2'}">
 					{artist.description}
 				</p>
 				<button
@@ -222,7 +220,7 @@
 					{t(expanded ? 'Less' : 'More')}
 				</button>
 			{/if}
-			<div class="mt-5 flex items-center gap-3">
+			<div class="mt-5 flex flex-wrap items-center gap-3">
 				<button
 					class="flex items-center gap-2 rounded-full bg-foreground px-5 py-2.5 text-sm font-semibold text-background transition hover:opacity-90 disabled:opacity-50"
 					onclick={shuffle}
@@ -325,6 +323,14 @@
 		{/each}
 	</div>
 {/if}
+
+<style>
+	.artist-banner-scrim {
+		background:
+			linear-gradient(to right, color-mix(in srgb, var(--background) 94%, transparent), color-mix(in srgb, var(--background) 84%, transparent) min(42rem, 80%), transparent),
+			linear-gradient(to top, var(--background), transparent 80%);
+	}
+</style>
 
 {#if menuOpen}
 	<button
