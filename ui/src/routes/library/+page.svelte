@@ -40,6 +40,7 @@
 		loadLibrary,
 		loadLibraryExtras,
 		createLibraryPlaylist,
+		startGoogleLogin,
 		syncSavedToYouTube
 	} from '$lib/player.svelte';
 	import { mergeSaved, unsynced } from '$lib/personal';
@@ -147,7 +148,23 @@
 	}
 </script>
 
-{#snippet grid(items: BrowseItem[], empty: string, rv: ReturnType<typeof reveal>)}
+{#snippet emptyShelf(title: string, description: string, action: 'search' | 'playlist' | 'login')}
+	<div class="ryo-library-empty">
+		<strong>{title}</strong>
+		<p>{description}</p>
+		<div class="ryo-library-empty-action">
+			{#if action === 'playlist'}
+				<Button size="sm" onclick={() => (dialogOpen = true)}>{t('New playlist')}</Button>
+			{:else if action === 'login'}
+				<Button size="sm" onclick={startGoogleLogin}>{t('Sign in with Google')}</Button>
+			{:else}
+				<Button size="sm" href="/search">{t('Search')}</Button>
+			{/if}
+		</div>
+	</div>
+{/snippet}
+
+{#snippet grid(items: BrowseItem[], title: string, empty: string, rv: ReturnType<typeof reveal>, action: 'search' | 'playlist' = 'search')}
 	{#if items.length}
 		<div class="card-grid content-in">
 			{#each items.slice(0, rv.count(items.length)) as item (item.kind + item.id)}
@@ -157,11 +174,7 @@
 		
 		{#if rv.more(items.length)}<div {@attach rv.sentinel}></div>{/if}
 	{:else}
-		<div class="ryo-library-empty">
-			<div><span>{t('// COLLECTION / EMPTY')}</span><b>蔵</b></div>
-			<strong>{t('Nothing in this shelf yet.')}</strong>
-			<p>{empty}</p>
-		</div>
+		{@render emptyShelf(title, empty, action)}
 	{/if}
 {/snippet}
 
@@ -179,6 +192,7 @@
 		readout={libraryReadout}
 	/>
 
+	{#if savedTotal}
 	<div class="ryo-library-index" aria-label={t('Library summary')}>
 		<div><span>01</span><small>{t('PLAYLISTS')}</small><strong>{playlists.length}</strong></div>
 		<div><span>02</span><small>{t('ALBUMS')}</small><strong>{albums.length}</strong></div>
@@ -186,6 +200,7 @@
 		<div><span>04</span><small>{t('SAVED')}</small><strong>{savedTotal}</strong></div>
 		<p>{spotify.provider === 'spotify' ? t('Spotify collection · songs play from YouTube Music.') : signedOut ? t('Local collection · sign in to merge your YouTube Music library.') : t('Account collection · local music remains available in its own lane.')}</p>
 	</div>
+	{/if}
 
 	<div class="ryo-page-toolbar ryo-library-toolbar">
 		<div class="ryo-page-toolbar-spacer"></div>
@@ -297,7 +312,11 @@
 		<Tabs.Content value="songs">
 			{#if tab === 'songs'}
 				{#if signedOut}
-					<p class="text-sm text-muted-foreground">{t('Sign in to see the songs saved in your YouTube Music library. Music on this machine is in the Local tab.')}</p>
+					{@render emptyShelf(
+						t('Songs'),
+						t('Sign in to see the songs saved in your YouTube Music library. Music on this machine is in the Local tab.'),
+						'login'
+					)}
 				{:else}
 					<LibrarySongs />
 				{/if}
@@ -324,9 +343,10 @@
 					{#if tab === 'all'}
 						{@render grid(
 							all,
+							t('Your library is empty.'),
 							signedOut
 								? t('Nothing saved yet. Open a playlist or album and hit Save to library, or sign in for the one on your account.')
-								: t('Your library is empty.'),
+								: t('Find music in Search and save it to your library.'),
 							rvAll
 						)}
 					{/if}
@@ -335,10 +355,10 @@
 					{#if tab === 'playlists'}
 						{@render grid(
 							playlists,
-							signedOut
-								? t('No playlists yet. Use New playlist above to create one on this device.')
-								: t('No playlists yet. Use New playlist above, or save one from YouTube Music.'),
-							rvPlaylists
+							t('No playlists yet.'),
+							signedOut ? t('Create a playlist on this device.') : t('Create a playlist or save one from YouTube Music.'),
+							rvPlaylists,
+							'playlist'
 						)}
 					{/if}
 				</Tabs.Content>
@@ -346,6 +366,7 @@
 					{#if tab === 'albums'}
 						{@render grid(
 							albums,
+							t('Albums'),
 							t('No saved albums yet. Open an album and hit Save to library.'),
 							rvAlbums
 						)}
@@ -355,6 +376,7 @@
 					{#if tab === 'artists'}
 						{@render grid(
 							artists,
+							t('Artists'),
 							signedOut
 								? t('No artists yet. Save one from its page to keep it here.')
 								: t('No artists yet. They show up once you save their songs or albums.'),
