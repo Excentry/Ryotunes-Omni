@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - v2.4.1
   pull_request:
     paths:
       - Cargo.toml
@@ -29,6 +28,7 @@ jobs:
   rustsec:
     name: RustSec
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
@@ -42,6 +42,7 @@ jobs:
   frontend:
     name: Frontend dependencies
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
