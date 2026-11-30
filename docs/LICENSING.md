@@ -47,6 +47,14 @@ The initial review identified these distinct licensing considerations; this is *
 
 Before shipping, inventory the resolved Rust/frontend dependencies, native codecs/libraries, Qt/Quickshell if retained, fonts, icons and skins. Verify license compatibility, required notices and source/relinking obligations for the chosen binaries and distribution channel. No blanket legal guarantee is made for Windows installers or Android packages.
 
+### Windows application delivery
+
+Keep the MSI, NSIS and corresponding application source together on the same versioned release. Record the build commit, installer hashes and exact libmpv binary/source hashes in the release manifest. The standalone libmpv asset can be referenced directly from that release as long as the exact corresponding source remains available there. The generic Git source snapshot alone does not establish that the release delivers all required source.
+
+Prepare the application source from the tree used to build both installers, including build and installation scripts and the resolved Rust and frontend source inputs required for the distributed work. Preserve upstream notices and include any applicable relinking or Installation Information. Use the [Windows source and notice review](windows/LIBMPV-LICENSE-CLOSURE.md#windows-candidate-distribution-review-and-next-release-checklist) to collect the dependency and toolchain material. Reuse earlier candidate archives only after matching them to the new build.
+
+Compare the extracted payloads of both final installers with the manifest before distribution. Check the application, DLL, project and dependency notices, including the original Fontsource OFL-1.1 notices under `licenses/fonts/` and Hugeicons MIT notices under `licenses/hugeicons/`. Verify hashes for the associated source assets and test the documented build steps against those assets. Supply source and notices through the release rather than through expiring CI artifacts.
+
 The separate [owned libmpv build candidate](windows/LIBMPV-OWNED-BUILD.md) fixes a smaller source closure and preserves its inputs before compilation. It is distinct from the selected `6a6ac973` DLL and is not approved by this asset release.
 
 ## Trademarks and third-party services
