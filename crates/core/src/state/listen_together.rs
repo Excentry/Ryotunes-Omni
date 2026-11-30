@@ -2,7 +2,10 @@ use std::sync::atomic::Ordering;
 
 use listen_protocol::{Playback, PlaybackKind, Track};
 
-use super::{loudness_gain, media_title, song_to_track, track_to_song, AppState};
+use super::{
+    listen_together_start_position, loudness_gain, media_title, song_to_track, track_to_song,
+    with_resume_position, AppState,
+};
 use crate::listentogether::SyncCommand;
 impl AppState {
     pub async fn apply_sync(self: &std::sync::Arc<Self>, cmd: SyncCommand) {
@@ -65,7 +68,9 @@ impl AppState {
             let mut items = vec![track_to_song(&track)];
             items.extend(upcoming.iter().map(track_to_song));
             q.items = items;
+            self.queue_epoch.fetch_add(1, Ordering::SeqCst);
             q.current = 0;
+            q.retried = None;
             q.played_from = 0;
             q.lookahead_loaded = None;
             q.shuffle_orig = None;
@@ -82,21 +87,22 @@ impl AppState {
         if self.generation.load(Ordering::SeqCst) != gen {
             return;
         }
+        let start_at =
+            listen_together_start_position(position_ms, playing, t0.elapsed().as_millis() as i64)
+                .filter(|_| {
+                    !crate::radio::is_radio_id(&track.id)
+                        && !crate::spotify::streams_via_fifo(&track.id)
+                });
+        let mpv_options = with_resume_position(&data.mpv_options, start_at);
         if let Err(e) = self.player.load(
             &data.stream_url,
             &data.headers,
             loudness_gain(data.loudness_db),
             &media_title(&track.title, &track.artist),
-            &data.mpv_options,
+            &mpv_options,
         ) {
             self.emit_error(&track.id, &e.to_string());
             return;
-        }
-        let target_ms =
-            if playing { position_ms + t0.elapsed().as_millis() as i64 } else { position_ms };
-        let pos = target_ms as f64 / 1000.0;
-        if pos > 0.5 {
-            let _ = self.player.seek(pos);
         }
         let _ = if playing { self.player.play() } else { self.player.pause() };
         if let Some(item) = self.current_item().await {

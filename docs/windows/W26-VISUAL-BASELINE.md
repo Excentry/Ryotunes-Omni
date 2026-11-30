@@ -1,6 +1,6 @@
 # W26 — Baseline visual Ryotunes para Windows
 
-Estado: primera comparación en ejecución hecha el 2026-11-19, sin sesión iniciada (ver [resultados](#resultados-de-la-comparación-2026-11-19)). La paridad visual con Linux es el objetivo; no se propone rediseño. Las diferencias de composición siguen abiertas, así que W26 no está cerrada.
+Estado: comparación repetida el 2026-11-26, con follow-up de Lyrics en Windows 11 (ver [resultados](#resultados-de-la-comparación-2026-11-26)). Lyrics ya sigue la composición Linux; el usuario acepta el diseño Omni actual de Álbum, Artista, Search y Library. Faltan pruebas autenticadas y de ventana mini; W26 sigue parcial.
 
 ## Autoridad visual
 
@@ -71,6 +71,27 @@ Ambos lados desde `main` en `55efe72`, a 1376×820 y escala 1, sin cuenta y con 
 | Carga inicial | A 1,5 s Linux muestra esqueletos y Windows ya tenía contenido de la caché de página. | `pendiente de evidencia` | [oscuro](w26/dark-00-home-loading.jpg) |
 
 La captura de Linux para «Now Playing con cola» muestra el panel lateral vacío en vez de la vista Now Playing; hay que repetirla antes de comparar ese estado.
+
+## Resultados de la comparación (2026-11-26)
+
+Comparación repetida en `e25c2c1` con el laboratorio de `scripts/dev/visual-parity/`: 20 estados pareados a 1376×820, escala 1, sin cuenta y con datos públicos. Las capturas lado a lado están en [`w26/2026-11-26/`](w26/2026-11-26/). Linux se ejecutó en el contenedor Arch del laboratorio (Rust 1.100.0, Quickshell 0.3.2); Windows compiló la UI Svelte/Tauri y capturó WebView2. La compilación Linux terminó tras un timeout inicial de 120 s al continuar incrementalmente; el segundo intento terminó correctamente en 1m15s. Cargo reportó la advertencia existente de dependencia `vergen` no usada.
+
+La comparación confirma que continúan estas diferencias clasificadas para corregir:
+
+| Zona | Diferencia observada | Estado |
+| --- | --- | --- |
+| Álbum | Windows conserva cabecera a sangre con texto descriptivo y filas de dos líneas; Linux usa portada a la izquierda, metadatos compactos y tabla con columnas. | Aceptada como diseño Omni por el usuario |
+| Artista | Windows conserva banner y lista “Top songs”; Linux usa avatar circular, botón Play y tabla “Popular”. | Aceptada como diseño Omni por el usuario |
+| Search | Windows conserva cabecera “instrumento”, lista con preview seleccionado y no presenta las secciones Songs/Albums como tablas Linux. | Aceptada como diseño Omni por el usuario |
+| Library | Windows conserva cabecera de instrumento, contadores, tabs propias y panel vacío; Linux usa tabs y tabla en el área principal. | Aceptada como diseño Omni por el usuario |
+| Now Playing | Windows presenta artwork en panel separado y letras en columna; Linux integra portada y metadatos a la izquierda, con letras sobre el fondo del artwork. | Corregida en el follow-up del 2026-11-26; [captura Windows 11](w26/2026-11-26/dark-11-nowplaying-lyrics-windows11.png) |
+| Home | Orden de chips y shelves/contenido difieren; recomendaciones son datos vivos y no equivalen entre capturas. | Pendiente de comparación con datos controlados |
+
+El rail colapsado, botones del álbum, fuente embebida, color claro y estados de reproducción se volvieron a capturar. El follow-up del 2026-11-26 adapta Lyrics a la composición Linux y la verifica en Windows 11; las diferencias de Álbum, Artista, Search y Library siguen aceptadas por el usuario como diseño Omni. No se hizo comparación autenticada. Los recortes de Home y conteos no son directamente comparables porque el contenido es vivo.
+
+Entorno de la comparación inicial reportado por el host: `Windows 10 Pro`, versión `10.0.26300.0`, Node `v26.13.0`, pnpm `12.18.0`, Cargo `1.99.1`. El follow-up posterior confirmó `Windows 11 Pro`, build `26300`, y renderizó Lyrics en WebView2.
+
+No cubierto: sesión iniciada, ventana mini, otras resoluciones/escalas, proveedor distinto de YouTube Music ni resolución de las diferencias de composición. W26 permanece parcial.
 
 ## Alcance y límites
 
