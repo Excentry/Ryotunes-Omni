@@ -413,7 +413,9 @@ impl AppState {
         let rotate_db = Arc::clone(&db);
         soundcloud.set_on_rotate(std::sync::Arc::new(move |auth| {
             match serde_json::to_string(&auth) {
-                Ok(json) => rotate_db.set_setting(SOUNDCLOUD_AUTH_KEY, &json),
+                Ok(json) => {
+                    rotate_db.set_setting(SOUNDCLOUD_AUTH_KEY, &json);
+                }
                 Err(e) => {
                     tracing::error!(error = %e, "soundcloud: cannot serialize rotated auth")
                 }
@@ -436,7 +438,9 @@ impl AppState {
         }
         let tidal_db = Arc::clone(&db);
         tidal.set_on_rotate(move |auth| match serde_json::to_string(&auth) {
-            Ok(json) => tidal_db.set_setting(TIDAL_AUTH_KEY, &json),
+            Ok(json) => {
+                tidal_db.set_setting(TIDAL_AUTH_KEY, &json);
+            }
             Err(e) => tracing::error!(error = %e, "tidal: cannot serialize rotated auth"),
         });
         let queue = Arc::new(Mutex::new(QueueState::default()));
@@ -819,13 +823,15 @@ impl AppState {
         }
     }
 
-    pub async fn sign_out(&self) {
+    pub async fn sign_out(&self) -> Result<(), String> {
+        self.db
+            .clear_auth_identity()
+            .map_err(|e| format!("Couldn't clear the saved YouTube session: {e}"))?;
         self.it.set_cookie(None);
         self.it.set_data_sync_id(None);
-        self.db.delete_setting("session_cookie");
         self.forget_playlist_index();
-        let _ = self.db.clear_auth_identity();
         self.emit("auth-changed", serde_json::json!({ "signedIn": false }));
+        Ok(())
     }
 
     /// Current account for the UI. New installs derive it from the canonical selected identity;
@@ -878,7 +884,9 @@ impl AppState {
     /// follows the same store.
     pub fn set_personal(&self, blob: serde_json::Value) -> Result<(), String> {
         let json = validate_personal_blob(&blob)?;
-        self.db.set_setting(PERSONAL_JSON_KEY, &json);
+        self.db
+            .try_set_setting(PERSONAL_JSON_KEY, &json)
+            .map_err(|e| format!("Couldn't save personal settings: {e}"))?;
         self.emit("personal-changed", &blob);
         Ok(())
     }
