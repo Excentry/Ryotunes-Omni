@@ -30,11 +30,11 @@ mod position;
 mod queue;
 mod spotify_stream;
 use queue::{
-    advance_after_autoplay_extension, append_page, apply_start_resolve_failure, autoplay_tail_near,
-    can_enqueue_lookahead, is_mix, lookahead_resolve_failure, merge_radio, next_index,
-    queue_fill_is_current, radio_seed_for, remove_queue_entry, shuffle_new_queue, shuffle_upcoming,
-    splice_radio_into, track_end_allowed, upcoming_queued, LookaheadResolveFailure,
-    PendingUserLoad, QueueState, StartResolveFailure,
+    advance_after_autoplay_extension, append_page, append_unique_radio,
+    apply_start_resolve_failure, autoplay_tail_near, can_enqueue_lookahead, is_mix,
+    lookahead_resolve_failure, merge_radio, next_index, queue_fill_is_current, radio_seed_for,
+    remove_queue_entry, shuffle_new_queue, shuffle_upcoming, splice_radio_into, track_end_allowed,
+    upcoming_queued, LookaheadResolveFailure, PendingUserLoad, QueueState, StartResolveFailure,
 };
 
 /// Synthetic browseId for the On Repeat playlist. Not a YouTube id: `get_playlist` intercepts it
@@ -1363,11 +1363,7 @@ impl AppState {
                 if self.generation.load(Ordering::SeqCst) != gen {
                     return; // superseded
                 }
-                for item in next.items {
-                    if item.video_id != video_id {
-                        q.items.push(item);
-                    }
-                }
+                append_unique_radio(&mut q.items, next.items);
                 // Shuffle on → the radio hydration is part of the queue: snapshot it as the
                 // "original" order, then shuffle the upcoming tracks. (Runs before the lookahead
                 // is primed, so nothing stale is in mpv.)
@@ -2944,6 +2940,20 @@ mod tests {
     use crate::db::Db;
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     use tokio::sync::Mutex;
+
+    #[test]
+    fn late_radio_hydration_does_not_repeat_autoplay_tracks() {
+        let track = |id: &str| innertube::SongItem { video_id: id.into(), ..Default::default() };
+        let mut queue =
+            vec![track("seed"), innertube::SongItem { autoplay: true, ..track("early") }];
+        super::append_unique_radio(
+            &mut queue,
+            vec![track("seed"), track("early"), track("new"), track("new")],
+        );
+        let ids: Vec<_> = queue.iter().map(|item| item.video_id.as_str()).collect();
+        assert_eq!(ids, ["seed", "early", "new"]);
+        assert!(queue[1].autoplay);
+    }
 
     #[test]
     fn media_metadata_uses_the_omni_product_name_when_track_fields_are_empty() {

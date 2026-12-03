@@ -359,12 +359,7 @@ pub(super) fn splice_radio_into(
     let carried = upcoming_queued(&q.items, q.current);
     q.items.truncate(q.current + 1);
     q.items.extend(carried);
-    let mut seen: HashSet<String> = q.items.iter().map(|i| i.video_id.clone()).collect();
-    for item in items {
-        if seen.insert(item.video_id.clone()) {
-            q.items.push(item);
-        }
-    }
+    append_unique_radio(&mut q.items, items);
     q.radio_seed = Some(seed);
     q.source_name = title;
     q.radio = true;
@@ -373,6 +368,11 @@ pub(super) fn splice_radio_into(
         let cur = q.current;
         shuffle_upcoming(&mut q.items, cur);
     }
+}
+
+pub(super) fn append_unique_radio(queue: &mut Vec<SongItem>, radio: Vec<SongItem>) {
+    let mut seen: HashSet<String> = queue.iter().map(|item| item.video_id.clone()).collect();
+    queue.extend(radio.into_iter().filter(|item| seen.insert(item.video_id.clone())));
 }
 
 pub(super) fn autoplay_tail_near(len: usize, current: usize) -> bool {
