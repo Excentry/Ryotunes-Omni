@@ -679,13 +679,11 @@ fn sanitize(s: &str) -> String {
 }
 
 async fn handle_conn(stream: TcpStream, server: Arc<Server>) {
-    let config = WebSocketConfig {
-        write_buffer_size: 16 * 1024,
-        max_write_buffer_size: MAX_WS_MESSAGE_BYTES + 32 * 1024,
-        max_message_size: Some(MAX_WS_MESSAGE_BYTES),
-        max_frame_size: Some(MAX_WS_FRAME_BYTES),
-        ..WebSocketConfig::default()
-    };
+    let config = WebSocketConfig::default()
+        .write_buffer_size(16 * 1024)
+        .max_write_buffer_size(MAX_WS_MESSAGE_BYTES + 32 * 1024)
+        .max_message_size(Some(MAX_WS_MESSAGE_BYTES))
+        .max_frame_size(Some(MAX_WS_FRAME_BYTES));
     let ws = match tokio_tungstenite::accept_async_with_config(stream, Some(config)).await {
         Ok(ws) => ws,
         Err(e) => {
