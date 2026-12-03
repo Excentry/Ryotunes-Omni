@@ -873,7 +873,7 @@ impl AppState {
         );
     }
 
-    pub(super) async fn flush_queue(&self) {
+    pub async fn flush_queue(&self) {
         flush_queue_snapshot(
             &self.queue,
             &self.queue_persist,
