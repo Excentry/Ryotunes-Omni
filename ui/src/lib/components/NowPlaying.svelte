@@ -4,6 +4,7 @@
 	import { beforeNavigate } from '$app/navigation';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import {
+		ArrowDown01Icon,
 		Maximize01Icon,
 		Minimize01Icon,
 		Mic01Icon,
@@ -39,9 +40,11 @@
 	// rather than unmounting the tabs: LyricsView must survive it or it refetches and loses its
 	// scroll position.
 	const shown = $derived(shownTrack());
+	const lyricsStage = $derived(!tabbed && (lyricsOpen || np.lyricsFocus));
+	const lyricsVisible = $derived(lyricsStage || (tabbed && np.tab === 'lyrics'));
 	let big = $state(false);
 	$effect(() => {
-		if (np.tab !== 'lyrics') {
+		if ((tabbed && np.tab !== 'lyrics') || (!tabbed && !lyricsStage)) {
 			big = false;
 			np.lyricsFocus = false;
 		} else {
@@ -52,6 +55,7 @@
 	// Large artwork uses the shared bounded preparation path. It starts from the same 120px
 	// thumbnail the bottom player is likely to have in WebKit's cache, then swaps only after the
 	// high-resolution image has decoded. Track changes cannot paint a stale high-res image.
+	const currentSong = $derived(playback.queue.items[playback.queue.currentIndex] ?? null);
 
 	// Clicking the artwork toggles playback, and flashes the action just taken over it so the click
 	// visibly did something. Read `paused` before the toggle: the backend event that flips it is a
@@ -65,14 +69,42 @@
 		api.togglePause();
 	}
 
+	function collapseLyrics() {
+		np.lyricsFocus = false;
+		ui.lyricsOpen = false;
+		np.open = false;
+	}
 </script>
 
 
 <div
     transition:fade={{ duration: 210 }}
-    class="npstable-root absolute inset-y-0 left-16 right-0 z-20 overflow-hidden bg-background {ui.sidebarCollapsed ? 'lg:left-0' : 'lg:left-[16.75rem]'} {inset}"
+    class="npstable-root absolute inset-y-0 left-16 {lyricsStage ? '' : inset} right-0 z-20 overflow-hidden bg-background {ui.sidebarCollapsed ? 'lg:left-0' : 'lg:left-[16.75rem]'}"
+    class:npstable-lyrics-stage-active={lyricsVisible}
 >
-    <div class="npstable-shell {tabbed ? 'npstable-tabbed' : 'npstable-solo'} {big ? 'npstable-focus' : ''}">
+    {#if lyricsVisible && shown?.thumbnail}
+        <img class="npstable-lyrics-wash" src={shown.thumbnail} alt="" aria-hidden="true" />
+    {/if}
+    {#if lyricsVisible}
+        <header class="npstable-lyrics-header">
+            <span>{t('Now playing')}</span>
+            <div>
+                <button
+                    type="button"
+                    class="npstable-focus-toggle"
+                    onclick={() => (np.lyricsFocus = !np.lyricsFocus)}
+                    aria-label={t(big ? 'Shrink lyrics' : 'Enlarge lyrics')}
+                >
+                    <HugeiconsIcon icon={Maximize01Icon} altIcon={Minimize01Icon} showAlt={big} class="h-4 w-4" />
+                </button>
+                <button type="button" class="npstable-lyrics-collapse" onclick={collapseLyrics}>
+                    {t('Collapse')}
+                    <HugeiconsIcon icon={ArrowDown01Icon} class="h-4 w-4" />
+                </button>
+            </div>
+        </header>
+    {/if}
+    <div class="npstable-shell {tabbed ? 'npstable-tabbed' : 'npstable-solo'} {big ? 'npstable-focus' : ''}" class:npstable-lyrics-active={tabbed && np.tab === 'lyrics'} class:npstable-lyrics-solo={lyricsStage}>
         {#if !big}
             <section class="npstable-preview" aria-label={t('Now playing media')}>
                 <div class="npstable-preview-head" aria-hidden="true">
@@ -106,6 +138,15 @@
                         {/if}
                     </button>
                 </div>
+                {#if lyricsVisible && shown}
+                    <div class="npstable-track-meta">
+                        <h1>{shown.title}</h1>
+                        <p>{shown.artists}</p>
+                        {#if currentSong?.album || playback.now?.duration}
+                            <span>{[currentSong?.album, playback.now?.duration].filter(Boolean).join(' · ')}</span>
+                        {/if}
+                    </div>
+                {/if}
             </section>
         {/if}
 
@@ -125,15 +166,6 @@
                                 <HugeiconsIcon icon={Mic01Icon} class="h-4 w-4" /> {t('Lyrics')}
                             </Tabs.Trigger>
                         </Tabs.List>
-                        {#if np.tab === 'lyrics'}
-                            <button
-                                onclick={() => (np.lyricsFocus = !np.lyricsFocus)}
-                                class="npstable-focus-toggle"
-                                aria-label={t(big ? 'Shrink lyrics' : 'Enlarge lyrics')}
-                            >
-                                <HugeiconsIcon icon={Maximize01Icon} altIcon={Minimize01Icon} showAlt={big} class="h-4 w-4" />
-                            </button>
-                        {/if}
                     </div>
                     {#if np.tab === 'queue'}
                         <Tabs.Content value="queue" class="npstable-content" style="background:var(--ryo-paper);color:var(--ryo-ink);">
@@ -146,6 +178,15 @@
                     {/if}
                 </Tabs.Root>
             </aside>
+        {:else if lyricsStage}
+            <aside class="npstable-detail npstable-lyrics-standalone">
+                <div class="npstable-content">
+                    <LyricsView expanded={big} />
+                </div>
+            </aside>
         {/if}
     </div>
+    {#if lyricsVisible && !big}
+        <div class="npstable-lyrics-ribbon" aria-hidden="true"></div>
+    {/if}
 </div>

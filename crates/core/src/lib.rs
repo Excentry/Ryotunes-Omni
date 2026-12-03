@@ -2,6 +2,7 @@
 //! daemon tomorrow) supplies the three traits in [`host`].
 pub mod host;
 
+mod atomic_file;
 pub mod catalog_match;
 pub mod cipher;
 pub mod db;
@@ -12,6 +13,7 @@ pub mod listentogether;
 pub mod local;
 pub mod lyrics;
 pub mod media;
+pub mod media_ref;
 pub mod orchestrator;
 pub mod potoken;
 pub mod radio;
