@@ -2,6 +2,7 @@
 	import '$lib/fonts.css';
 	import './layout.css';
 	import '$lib/ryotunes.css';
+	import '$lib/skin-overrides.css';
 	import favicon from '$lib/assets/favicon.svg';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import {
@@ -78,7 +79,8 @@
 	$effect(() => {
 		if (!browser) return;
 		const collapsedInset = wideRail.current ? '0px' : '64px';
-		document.documentElement.style.setProperty('--ryo-overlay-left', ui.sidebarCollapsed ? collapsedInset : '268px');
+		const expandedInset = wideRail.current ? '268px' : '64px';
+		document.documentElement.style.setProperty('--ryo-overlay-left', ui.sidebarCollapsed ? collapsedInset : expandedInset);
 		document.documentElement.style.setProperty('--ryo-overlay-bottom', playback.now ? '60px' : '0px');
 	});
 

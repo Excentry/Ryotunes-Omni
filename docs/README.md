@@ -52,6 +52,7 @@ Working notes are in Spanish; the libmpv documents are in English.
 | [windows/CHANGELOG.md](windows/CHANGELOG.md) | Evidence and findings already recorded |
 | [windows/PARITY-MATRIX.md](windows/PARITY-MATRIX.md) | Functions Windows must keep from Linux and contract surfaces |
 | [windows/CONTRACT-MATRIX.md](windows/CONTRACT-MATRIX.md) | Command and event comparison, Tauri against daemon |
+| [windows/PERSONALIZATION-CONTRACT.md](windows/PERSONALIZATION-CONTRACT.md) | UI customization boundaries, skin compatibility and preference migrations |
 | [windows/W26-VISUAL-BASELINE.md](windows/W26-VISUAL-BASELINE.md) | Visual baseline, comparison protocol and the classified Linux/Windows differences |
 | [windows/w26/](windows/w26/) | Side-by-side Linux/Windows captures referenced by W26 |
 | [windows/W10-CARGO-WINDOWS-INVENTORY.md](windows/W10-CARGO-WINDOWS-INVENTORY.md) | Cargo dependency graph on Windows |

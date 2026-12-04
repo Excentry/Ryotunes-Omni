@@ -1,5 +1,5 @@
 import * as api from '$lib/api';
-import { appearance, setRyokuSystemTheme } from '$lib/theme.svelte';
+import { appearance, customSkin, setRyokuSystemTheme } from '$lib/theme.svelte';
 
 const LIVE_KEYS = [
 	'--ryo-paper',
@@ -64,11 +64,14 @@ export function initRyokuLiveTokens() {
 		if (stopped) return;
 		current = t;
 		const root = document.documentElement;
+		const skinOwnsPalette = customSkin.value !== null;
 
 		// Accent + motion always follow Ryoku when available, even if the user deliberately picks
-		// a local Light/Dark override for the rest of Ryotunes.
-		root.style.setProperty('--ryo-system-accent', t.primary);
-		root.style.setProperty('--ryo-sun', t.primary);
+		// a local Light/Dark override for the rest of Ryotunes. An imported skin owns its colors.
+		if (!skinOwnsPalette) {
+			root.style.setProperty('--ryo-system-accent', t.primary);
+			root.style.setProperty('--ryo-sun', t.primary);
+		}
 		const scale = t.reduceMotion ? 0 : Math.max(0.05, t.motionScale || 1);
 		root.style.setProperty('--ryo-snap', `${Math.round(90 * scale)}ms`);
 		root.style.setProperty('--ryo-move', `${Math.round(170 * scale)}ms`);
@@ -78,6 +81,11 @@ export function initRyokuLiveTokens() {
 
 		// Full palette ownership matches the rest of Ryoku while Follow system is selected. Explicit
 		// Light/Dark remains a real Ryotunes override, not a misleading switch.
+		if (skinOwnsPalette) {
+			setRyokuSystemTheme(null);
+			root.dataset.ryokuPalette = 'local';
+			return;
+		}
 		if (!t.detected || appearance.themeMode !== 'system') {
 			clearPalette();
 			return;

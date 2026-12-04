@@ -7,7 +7,19 @@
 	import * as Dialog from '$lib/components/ui/dialog';
 	import * as api from '$lib/api';
 	import { ui, toast, playback, auth } from '$lib/player.svelte';
-	import { appearance, setAppearance, resolvedTheme, type ThemeMode } from '$lib/theme.svelte';
+	import {
+		appearance,
+		customSkin,
+		setAppearance,
+		resolvedTheme,
+		setCustomSkin,
+		setBundledSkin,
+		resetCustomSkin,
+		activeUiPreset,
+		setUiPreset,
+		type ThemeMode
+	} from '$lib/theme.svelte';
+	import { bundledSkins } from '$lib/bundled-skins';
 	import { getVersion } from '@tauri-apps/api/app';
 	import { thumb } from '$lib/thumb';
 	import RyokuSpecimen from '$lib/components/RyokuSpecimen.svelte';
@@ -55,6 +67,7 @@
 	let settings = $state<Record<string, string>>({});
 	let clients = $state<string[]>([]);
 	let proxyInput = $state('');
+	let skinFileInput = $state<HTMLInputElement>();
 	let discordNameInput = $state('Ryotunes Omni');
 	let savingDiscordName = $state(false);
 	let loaded = $state(false);
@@ -159,6 +172,12 @@
 	const autostartOn = $derived(settings.autostart === 'true');
 	const uiScale = $derived(Number(settings.ui_scale ?? '110'));
 	const UI_SCALES = [80, 90, 100, 110, 120, 130, 140];
+	const UI_PRESET_OPTIONS: { id: 'balanced' | 'compact' | 'focus' | 'compact-focus'; label: string }[] = [
+		{ id: 'balanced', label: t('Balanced') },
+		{ id: 'compact', label: t('Compact') },
+		{ id: 'focus', label: t('Listening focus') },
+		{ id: 'compact-focus', label: t('Compact focus') }
+	];
 	let keybindFilter = $state('');
 	const visibleKeybindGroups = $derived.by(() => {
 		const q = normalizeSearchText(keybindFilter);
@@ -251,6 +270,42 @@
 
 	function setTheme(mode: ThemeMode) {
 		setAppearance({ themeMode: mode });
+	}
+
+	function setDensity(value: 'comfortable' | 'compact') {
+		setAppearance({ uiDensity: value });
+	}
+
+	async function importSkin(event: Event) {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file) return;
+		try {
+			if (file.size > 256 * 1024) throw new Error(t('Skin manifest exceeds 256 KiB.'));
+			const saved = setCustomSkin(await file.text(), file.name);
+			if (saved) toast.success(`${t('Applied skin')}: ${customSkin.value?.manifest.name ?? file.name}`);
+			else toast.info(t('Skin applied for this session but could not be saved.'));
+		} catch (error) {
+			resetCustomSkin();
+			toast.error(`${t('Invalid skin. Reverted to Paper.')}${error instanceof Error ? ` ${error.message}` : ''}`);
+		} finally {
+			input.value = '';
+		}
+	}
+
+	function chooseSkin(event: Event) {
+		const value = (event.currentTarget as HTMLSelectElement).value;
+		if (value === 'paper') {
+			resetCustomSkin();
+			return;
+		}
+		if (!value.startsWith('bundled:')) return;
+		const id = value.slice('bundled:'.length);
+		const skin = bundledSkins.find((candidate) => candidate.manifest.id === id);
+		if (!skin) return;
+		const saved = setBundledSkin(id);
+		if (saved) toast.success(`${t('Applied skin')}: ${skin.manifest.name}`);
+		else toast.info(t('Skin applied for this session but could not be saved.'));
 	}
 
 	async function setTray(on: boolean) {
@@ -431,8 +486,79 @@
 								<Button variant={appearance.themeMode === option[0] ? 'default' : 'outline'} size="sm" role="radio" aria-checked={appearance.themeMode === option[0]} onclick={() => setTheme(option[0] as ThemeMode)}>{option[1]}</Button>
 							{/each}
 						</div>
-						<p class="mt-2 text-xs text-muted-foreground">{t('Currently')} {resolvedTheme()}. {t("Ryoku accent and reduced-motion preferences still apply.")}</p>
+						<p class="mt-2 text-xs text-muted-foreground">{t('Currently')} {resolvedTheme()}. {t('Ryoku reduced-motion preferences still apply.')}</p>
+						<div class="mt-4 grid gap-2">
+							<label for="appearance-skin" class="text-xs font-medium text-muted-foreground">{t('Available skins')}</label>
+							<select
+								id="appearance-skin"
+								class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+								value={customSkin.value ? `${customSkin.value.source}:${customSkin.value.manifest.id}` : 'paper'}
+								onchange={chooseSkin}
+							>
+								<option value="paper">{t('Paper default')}</option>
+								{#if customSkin.value?.source === 'imported'}
+									<option value={`imported:${customSkin.value.manifest.id}`}>
+										{customSkin.value.manifest.name} · {customSkin.value.fileName}
+									</option>
+								{/if}
+								{#each bundledSkins.filter((skin) => skin.manifest.id !== 'paper') as skin (skin.manifest.id)}
+									<option value={`bundled:${skin.manifest.id}`}>{skin.manifest.name}</option>
+								{/each}
+							</select>
 						</div>
+						<div class="mt-4 flex flex-wrap items-center gap-2">
+							<input
+								bind:this={skinFileInput}
+								class="sr-only"
+								type="file"
+								accept=".json,application/json"
+								aria-label={t('Import skin JSON')}
+								onchange={importSkin}
+							/>
+							<Button variant="outline" size="sm" onclick={() => skinFileInput?.click()}>{t('Import skin')}</Button>
+							<Button variant="ghost" size="sm" disabled={!customSkin.value} onclick={resetCustomSkin}>{t('Use Paper default')}</Button>
+							<span class="min-w-0 truncate text-xs text-muted-foreground">
+								{customSkin.value
+									? `${customSkin.value.manifest.name} · ${customSkin.value.source === 'bundled' ? t('Built-in') : customSkin.value.fileName}`
+									: t('Paper default')}
+							</span>
+						</div>
+						<p class="mt-2 text-xs text-muted-foreground">
+							{t('Format 1 skin.json: color palettes and display, UI and mono fonts. Fonts must be installed on this PC.')}
+						</p>
+						</div>
+					<div class="border-b py-3">
+						<div class="font-medium">{t('Interface layout')}</div>
+						<p class="mt-0.5 mb-3 text-sm text-muted-foreground">
+							{t('Presets combine spacing and player layout. You can adjust density separately.')}
+						</p>
+						<div class="mb-4 grid gap-2">
+							<span class="text-xs font-medium text-muted-foreground">{t('UI presets')}</span>
+							<div class="flex flex-wrap gap-2" role="group" aria-label={t('UI presets')}>
+								{#each UI_PRESET_OPTIONS as preset (preset.id)}
+									<Button
+										variant={activeUiPreset() === preset.id ? 'default' : 'outline'}
+										size="sm"
+										aria-pressed={activeUiPreset() === preset.id}
+										onclick={() => setUiPreset(preset.id)}
+									>{preset.label}</Button>
+								{/each}
+							</div>
+						</div>
+						<div class="grid gap-2">
+							<span class="text-xs font-medium text-muted-foreground">{t('Interface density')}</span>
+							<div class="flex flex-wrap gap-2" role="group" aria-label={t('Interface density')}>
+								{#each [['comfortable', t('Comfortable')], ['compact', t('Compact')]] as option}
+									<Button
+										variant={appearance.uiDensity === option[0] ? 'default' : 'outline'}
+										size="sm"
+										aria-pressed={appearance.uiDensity === option[0]}
+										onclick={() => setDensity(option[0] as 'comfortable' | 'compact')}
+									>{option[1]}</Button>
+								{/each}
+							</div>
+						</div>
+					</div>
 					<div class="flex items-start justify-between gap-4 border-b py-3">
 						<div class="min-w-0">
 							<div class="font-medium">{t('Watch history')}</div>
