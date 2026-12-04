@@ -93,6 +93,22 @@ A skin may ship both `dark` and `light`, or just one. In Settings, **Light / Dar
 - **Light** / **Dark** pin that mode. If the skin lacks it, its other mode is used and Settings says
   so (`Skin.modeMissing`).
 
+### Windows import
+
+In Ryotunes Omni for Windows, **Settings → General → Available skins** lists the skins shipped in
+the repository; selecting one applies and saves it in the app's local WebView profile. **Paper
+default** restores the built-in palette. **Import skin** also accepts a custom format-1 `skin.json`,
+which is stored in that profile and applied immediately. The adapter supports color roles and
+`type.display`, `type.ui` and `type.mono`; custom font families must already be installed on Windows.
+`shape`, `motion`, `decor`, `accent`, `wash` and bundled `fonts` are not applied by this Windows
+adapter.
+
+On Windows, **System** uses the selected skin's `default` mode; Light/Dark select that palette
+explicitly. A missing selected palette falls back to the skin's other mode. Malformed JSON, an
+unsupported format or role, invalid colors/fonts, or text contrast below the format's 4.5:1
+minimum rejects the import and restores Paper. A corrupt saved manifest is discarded during startup
+and also falls back to Paper without blocking the app.
+
 ## Resolution order and paths
 
 `Prefs.skin` is either `"system"` or a skin **id**. An id is looked up in these directories, and the

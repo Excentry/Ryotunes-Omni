@@ -60,7 +60,7 @@ html[data-ryo-theme="light"] {
 html[data-ryo-theme="light"] .ryo-main { background:var(--ryo-paper) !important; }
 html[data-ryo-theme="light"] .ryo-sidebar { background:var(--ryo-sidebar-surface) !important; }
 html[data-ryo-theme="light"] .ryo-playerbar { background:var(--ryo-player-surface) !important; }
-html[data-ryo-theme="light"] input,
+html[data-ryo-theme="light"] input:not([type="range"]),
 html[data-ryo-theme="light"] textarea,
 html[data-ryo-theme="light"] [data-slot="select-trigger"] {
   background:color-mix(in srgb,var(--ryo-paper-lift) 86%,var(--ryo-paper)) !important;
@@ -5367,7 +5367,7 @@ html[data-ryo-theme] ::selection {
 html[data-ryo-theme="light"] .ryo-main { background:var(--ryo-paper) !important; }
 html[data-ryo-theme="light"] .ryo-sidebar,
 html[data-ryo-theme="light"] [data-sidebar="sidebar"] { background:var(--ryo-sidebar-surface) !important; }
-html[data-ryo-theme="light"] input,html[data-ryo-theme="light"] textarea,html[data-ryo-theme="light"] [data-slot="input"] { background:var(--ryo-paper-lift) !important; }
+html[data-ryo-theme="light"] input:not([type="range"]),html[data-ryo-theme="light"] textarea,html[data-ryo-theme="light"] [data-slot="input"] { background:var(--ryo-paper-lift) !important; }
 html[data-ryo-theme="light"] .ryo-playerbar,
 html[data-ryo-theme="light"] .ryo-player-bar,
 html[data-ryo-theme="light"] .ryo-titlebar { background:var(--ryo-player-surface) !important; }
@@ -5804,12 +5804,12 @@ html[data-ryo-theme="light"] .ryo-queue-pane .ryo-lane-tab[data-active] {
 }
 
 /* Inputs are warm cream, not white; focus picks up the clay accent. */
-html[data-ryo-theme="light"] input,
+html[data-ryo-theme="light"] input:not([type="range"]),
 html[data-ryo-theme="light"] textarea,
 html[data-ryo-theme="light"] [data-slot="select-trigger"] {
   background:color-mix(in srgb,var(--ryo-paper-lift) 84%,var(--ryo-light-gold) 16%) !important;
 }
-html[data-ryo-theme="light"] :where(input,textarea,[data-slot="select-trigger"]):focus {
+html[data-ryo-theme="light"] :where(input:not([type="range"]),textarea,[data-slot="select-trigger"]):focus {
   border-color:color-mix(in srgb,var(--ryo-light-clay-strong) 46%,var(--ryo-line)) !important;
 }
 
@@ -6085,4 +6085,33 @@ html[data-ryo-theme] *::-webkit-scrollbar-thumb:hover {
 html[data-ryo-theme] *::-webkit-scrollbar-thumb:active {
   background:var(--ryo-ink) !important;
   background-clip:content-box !important;
+}
+
+html[data-ryo-density="compact"] .ryo-track-row {
+  gap:8px !important;
+  padding:4px 6px !important;
+}
+html[data-ryo-density="compact"] .ryo-track-row > div:first-child,
+html[data-ryo-density="compact"] .ryo-track-row > div:first-child > div:first-child {
+  gap:8px !important;
+}
+html[data-ryo-density="compact"] .ryo-track-row .h-10.w-10 {
+  width:34px !important;
+  height:34px !important;
+}
+html[data-ryo-density="compact"] .ryo-sidebar-nav a,
+html[data-ryo-density="compact"] .ryo-sidebar-nav button {
+  min-height:32px !important;
+  padding-block:5px !important;
+}
+html[data-ryo-density="compact"] .ryo-rail-library [data-ctx] > a {
+  padding-block:4px !important;
+}
+html[data-ryo-density="compact"] .ryo-rail-library [data-ctx] > a > div:first-child {
+  width:34px !important;
+  height:34px !important;
+}
+html[data-ryo-density="compact"] .ryo-settings-card > div {
+  min-height:42px !important;
+  padding-block:8px !important;
 }

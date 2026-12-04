@@ -1,0 +1,86 @@
+html[data-ryo-custom-skin] body :not(
+	.ryo-jp-mark,
+	.ryoku-mark,
+	.ryo-rail-brand-mark,
+	.ryo-rail-group-head > b,
+	.ryo-sheet-seal,
+	.ryo-settings-register-mark,
+	.ryo-settings-mast-mark,
+	.ryo-settings-nav-group b,
+	.ryo-settings-nav-kana,
+	.ryo-settings-watermark,
+	.ryo-specimen-title,
+	.ryo-music-deck-kanji,
+	.ryo-page-running-mark,
+	.ryo-page-context-field span,
+	.ryo-page-context-title,
+	.ryo-page-context-tate
+) {
+	font-family: var(--font-sans) !important;
+}
+
+html[data-ryo-custom-skin] body :is(
+	h1,
+	h2,
+	h3,
+	h4,
+	h5,
+	h6,
+	.ryo-page-title,
+	.ryo-home-title,
+	.ryo-sheet-title,
+	.ryo-settings-page-head h2,
+	.ryo-music-deck-track strong,
+	.ryo-music-deck-empty strong,
+	.ryo-page-header-copy h1,
+	.ryo-overlay-sheet h2,
+	.ryo-dialog-base [data-slot="dialog-title"],
+	.ryo-mini-v2-title
+) {
+	font-family: var(--font-heading) !important;
+}
+
+html[data-ryo-custom-skin] body :is(
+	code,
+	kbd,
+	time,
+	.tabular-nums,
+	.ryoku-label,
+	.ryoku-wordmark,
+	.ryo-decor-code,
+	.ryo-barcode-label,
+	.ryo-rail-brand-sub,
+	.ryo-rail-triple,
+	.ryo-rail-group-head,
+	.ryo-search-section-title,
+	.ryo-show-more,
+	.ryo-sheet-action,
+	.ryo-home-eyebrow b,
+	.ryo-section-heading-text,
+	.ryo-settings-register-right,
+	.ryo-settings-nav-group,
+	.ryo-settings-nav-index,
+	.ryo-settings-nav-lead,
+	.ryo-settings-edition,
+	.ryo-settings-eyebrow b,
+	.ryo-settings-eyebrow em,
+	.ryo-specimen-head,
+	.ryo-specimen-sub,
+	.ryo-specimen-readout span,
+	.ryo-specimen-foot,
+	.ryo-readout-cell span,
+	.ryo-rail-edition,
+	.ryo-rail-barcode-label,
+	.ryo-music-deck-running,
+	.ryo-music-deck-readouts span,
+	.ryo-music-deck-progress span,
+	.ryo-music-deck-queue span,
+	.ryo-music-deck-next span,
+	.ryo-page-running b,
+	.ryo-page-context-index,
+	.ryo-page-context-sub,
+	.ryo-page-context-readout span,
+	.ryo-section-heading-text .ryo-slashes
+) {
+	font-family: var(--font-mono) !important;
+}
