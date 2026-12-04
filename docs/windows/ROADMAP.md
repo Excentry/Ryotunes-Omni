@@ -209,7 +209,6 @@ Las fases son puertas de avance, no fechas. El equipo estima duración después 
 | ◐ W23 | @Excentry | Comparar transporte Spotify — **candidato de laboratorio: Sink → canal acotado → HTTP autenticado sobre TCP loopback → libmpv; named pipe queda como comparador** ([evidencia](CHANGELOG.md#w23--spike-de-transportes-spotify)) | Transporte integrado/viable; latencia, pausa, seek, backpressure, EOF, cancelación y handles medidos en Windows 11 con audio real |
 | ☐ W24 | Ambos | Validar el host integrado Tauri acordado | Prueba demuestra continuidad al ocultar/cerrar ventana, Quit limpio, single-instance y dueño único de audio/datos; reabrir arquitectura solo si falla |
 | ☑ W25 | @Excentry | Construir prototipo ejecutable — **clean checkout compilado y ejecutado fuera del checkout con DLL aislada; dependencias inventariadas, fallo por DLL ausente y logs de arranque/cierre registrados; sin VM limpia, revisión cruzada pendiente** | Ejecuta fuera del shell de desarrollo, con dependencias nativas descubiertas y logs útiles |
-| ◐ W26 | @IsaVonxz-type | Elaborar baseline visual Ryotunes ([W26-VISUAL-BASELINE.md](W26-VISUAL-BASELINE.md)). *Follow-up 2026-11-26 en Windows 11: Lyrics corregidas; diseño Omni de Álbum, Artista, Search y Library aceptado. Faltan sesión iniciada y ventana mini.* ([evidencia](CHANGELOG.md#w26--comparación-visual-en-ejecución-linuxwindows)) | [Baseline y diferencias por validar](W26-VISUAL-BASELINE.md); validar visualmente sesión iniciada y mini-player |
 
 **Salida:** reproducción local en runtime, WebView funcional y decisión explícita para Spotify. Si Spotify se aplaza, publicarlo como limitación aceptada; no marcarlo como portado.
 #### W23 — Transporte Spotify Windows
@@ -248,9 +247,8 @@ Las fases son puertas de avance, no fechas. El equipo estima duración después 
 | Estado / ID | Responsable | Tarea | Aceptación |
 | --- | --- | --- | --- |
 | ☐ W40 | @Excentry | Playback, cola y recuperación | Play/pause/seek/volume/next/error; no quedan procesos/handles después de Quit |
-| ☐ W41 | @IsaVonxz-type | Recorrido YouTube en interfaz | Login, browse/search, reproducción, errores y restauración visual probados |
+| ☑ W41 | @IsaVonxz-type | Recorrido YouTube en interfaz. [Evidencia](CHANGELOG.md#w41--recorrido-de-youtube-music-en-windows). | Login, browse/search, reproducción, errores y restauración visual probados |
 | ☐ W42 | @Excentry | Biblioteca local Windows | Unicode, espacios, directorios borrados y metadata; reescaneo no bloquea UI |
-| ◐ W43 | @IsaVonxz-type | Ventanas, bandeja y segunda instancia. [Evidencia](CHANGELOG.md#w43--ventanas-bandeja-y-segunda-instancia). *Pendiente: repetir el recorrido en Windows con una build integrada y registrar el resultado.* | Cerrar a bandeja mantiene el audio; la segunda instancia enfoca la existente; Quit termina la app; al relanzar se conserva la posición y la cola completa sin duplicados |
 | ☐ W44 | @Excentry | Diagnóstico/telemetría local | Logs rotados y exportables; sin credenciales, cookies ni URL firmadas |
 | ☐ W45 | Ambos | Prueba Alpha en Windows 11 limpio | Instalación y recorrido end-to-end, commit/OS/toolchain y resultados registrados |
 
@@ -275,10 +273,10 @@ Cada bloque se implementa de extremo a extremo y se revisa antes de iniciar otro
 
 | Estado / ID | Responsable | Tarea | Aceptación |
 | --- | --- | --- | --- |
-| ☐ W60 | @IsaVonxz-type | Portar tokens y tema predeterminado Ryotunes | Jerarquía, artwork, tipografía y reproductor reconocibles respecto al baseline W26 |
-| ☐ W61 | @IsaVonxz-type | Reutilizar/adaptar formato de skins | Colores y tipografías configurables; skin inválida revierte a default y no rompe startup |
-| ☐ W62 | @IsaVonxz-type | Añadir densidad compacta/cómoda y presets UI | Estados persistentes, navegación accesible, compatibilidad con ventana mínima y DPI |
-| ☐ W63 | Ambos | Definir estabilidad del contrato de personalización | Tokens separados de layout y estado; migración/versionado del formato documentados |
+| ☑ W60 | @IsaVonxz-type | Portar tokens y tema predeterminado Ryotunes ([evidencia](CHANGELOG.md#w60--tokens-y-tema-predeterminado-ryotunes)) | Jerarquía, artwork, tipografía y reproductor reconocibles respecto al baseline W26 |
+| ☑ W61 | @IsaVonxz-type | Reutilizar/adaptar formato de skins ([evidencia](CHANGELOG.md#w61--importación-de-skins-en-windows)) | Colores y tipografías configurables; skin inválida revierte a default y no rompe startup |
+| ☑ W62 | @IsaVonxz-type | Añadir densidad compacta/cómoda y presets UI ([evidencia](CHANGELOG.md#w62--densidad-y-presets-ui)) | Preferencias, persistencia y foco/teclado verificados a 900×620; escalas 100/125/150/175 % verificadas; 200 % revisado en la ventana disponible. Se acepta no validar el mínimo 900×620 a 200 % por límite de resolución; no bloquea W62 |
+| ◐ W63 | Ambos | Definir estabilidad del contrato de personalización ([propuesta UI](PERSONALIZATION-CONTRACT.md)) | Propuesta UI documentada; cierre pendiente de revisión compartida de límites, versionado y migración entre hosts |
 | ☐ W64 | @IsaVonxz-type | Evaluar editor libre de layout | ADR con casos de uso, accesibilidad, costo de pruebas y criterio de aplazamiento; no implementarlo sin aprobación |
 
 ### Fase 7 — Robustez, seguridad y rendimiento
