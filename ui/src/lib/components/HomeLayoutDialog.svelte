@@ -3,12 +3,13 @@
 	// is written until Save, so dismissing the modal any other way (Esc, the overlay, the ✕) throws
 	// the edit away — which is why the list below is a working copy and not `personal` itself.
 	//
-	// Note: drag is the only way to reorder, matching the Shortcuts grid. Hiding works from the
-	// keyboard; wire arrow-key moves onto the rows if anyone asks.
+	// Dragging remains available, and the move buttons provide a keyboard-operable alternative.
 	import { untrack } from 'svelte';
 	import { flip } from 'svelte/animate';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import {
+		ArrowDown01Icon,
+		ArrowUp01Icon,
 		Cancel02Icon,
 		DragDropHorizontalIcon,
 		SaveIcon,
@@ -18,6 +19,7 @@
 	} from '@hugeicons/core-free-icons';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
+	import { moveItem } from '$lib/home-layout';
 	import { personal, saveHomeLayout } from '$lib/player.svelte';
 	import { arrangeSections, hiddenSections } from '$lib/personal';
 
@@ -28,6 +30,7 @@
 
 	type Row = { key: string; title: string; shown: boolean; available: boolean };
 	let rows = $state<Row[]>([]);
+	let moveAnnouncement = $state('');
 	// Keep drag identity separate from insertion position. The list remains stable under the pointer
 	// while dragging; a rule shows the exact insertion slot and the reorder commits once on drop.
 	let draggingKey = $state<string | null>(null);
@@ -47,6 +50,7 @@
 			}));
 			draggingKey = null;
 			insertAt = null;
+			moveAnnouncement = '';
 		});
 	});
 
@@ -67,6 +71,17 @@
 	function clearDrag() {
 		draggingKey = null;
 		insertAt = null;
+	}
+
+	function moveRow(index: number, offset: -1 | 1) {
+		const next = moveItem(rows, index, offset);
+		if (next === rows) return;
+
+		const position = index + offset + 1;
+		const moved = next[position - 1];
+		rows = next;
+		moveAnnouncement = `Moved ${moved.title} to position ${position} of ${next.length}.`;
+		clearDrag();
 	}
 
 	function resetDefaults() {
@@ -93,7 +108,7 @@
 		<div class="border-b px-5 py-4">
 			<Dialog.Title class="text-lg font-semibold">Edit home</Dialog.Title>
 			<Dialog.Description class="text-xs text-muted-foreground">
-				Drag to reorder. Hidden sections stay off Home; unavailable sections are remembered but not fetched yet.
+				Use Move up and Move down, or drag, to reorder. Hidden sections stay off Home; unavailable sections are remembered but not fetched yet.
 			</Dialog.Description>
 		</div>
 
@@ -129,6 +144,26 @@
 							{row.available ? (row.shown ? 'Visible' : 'Hidden') : (row.shown ? 'Temporarily unavailable' : 'Hidden · unavailable')}
 						</small>
 					</div>
+					<Button
+						variant="ghost"
+						size="icon-sm"
+						aria-label={`Move ${row.title} up`}
+						title={`Move ${row.title} up`}
+						disabled={i === 0}
+						onclick={() => moveRow(i, -1)}
+					>
+						<HugeiconsIcon icon={ArrowUp01Icon} class="h-4 w-4" />
+					</Button>
+					<Button
+						variant="ghost"
+						size="icon-sm"
+						aria-label={`Move ${row.title} down`}
+						title={`Move ${row.title} down`}
+						disabled={i === rows.length - 1}
+						onclick={() => moveRow(i, 1)}
+					>
+						<HugeiconsIcon icon={ArrowDown01Icon} class="h-4 w-4" />
+					</Button>
 					<button
 						onclick={() => (row.shown = !row.shown)}
 						title={row.shown ? 'Hide from home' : 'Show on home'}
@@ -155,6 +190,7 @@
 				</div>
 			{/each}
 		</div>
+		<p class="sr-only" role="status" aria-atomic="true">{moveAnnouncement}</p>
 
 		<div class="flex items-center justify-between gap-2 border-t px-5 py-3">
 			<Button variant="ghost" size="sm" onclick={resetDefaults}>

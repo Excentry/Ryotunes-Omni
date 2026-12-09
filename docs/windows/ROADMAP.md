@@ -276,29 +276,29 @@ Cada bloque se implementa de extremo a extremo y se revisa antes de iniciar otro
 | ☑ W60 | @IsaVonxz-type | Portar tokens y tema predeterminado Ryotunes ([evidencia](CHANGELOG.md#w60--tokens-y-tema-predeterminado-ryotunes)) | Jerarquía, artwork, tipografía y reproductor reconocibles respecto al baseline W26 |
 | ☑ W61 | @IsaVonxz-type | Reutilizar/adaptar formato de skins ([evidencia](CHANGELOG.md#w61--importación-de-skins-en-windows)) | Colores y tipografías configurables; skin inválida revierte a default y no rompe startup |
 | ☑ W62 | @IsaVonxz-type | Añadir densidad compacta/cómoda y presets UI ([evidencia](CHANGELOG.md#w62--densidad-y-presets-ui)) | Preferencias, persistencia y foco/teclado verificados a 900×620; escalas 100/125/150/175 % verificadas; 200 % revisado en la ventana disponible. Se acepta no validar el mínimo 900×620 a 200 % por límite de resolución; no bloquea W62 |
-| ◐ W63 | Ambos | Definir estabilidad del contrato de personalización ([propuesta UI](PERSONALIZATION-CONTRACT.md)) | Propuesta UI documentada; cierre pendiente de revisión compartida de límites, versionado y migración entre hosts |
-| ☐ W64 | @IsaVonxz-type | Evaluar editor libre de layout | ADR con casos de uso, accesibilidad, costo de pruebas y criterio de aplazamiento; no implementarlo sin aprobación |
+| ◐ W63 | Ambos | Definir estabilidad del contrato de personalización | Propuesta ausente en este checkout; revisar la versión que corresponda a la rama actual antes de acordar límites, versionado y migración entre hosts |
+| ☑ W64 | @IsaVonxz-type | Evaluar editor libre de layout ([ADR](W64-LAYOUT-EDITOR-ADR.md)) | Aplazado tras revisar la propuesta; implementar requiere aprobación y cumplir criterio de reapertura |
 
 ### Fase 7 — Robustez, seguridad y rendimiento
 
 | Estado / ID | Responsable | Tarea | Aceptación |
 | --- | --- | --- | --- |
 | ☐ W70 | @Excentry | Resistencia de servicios/procesos | Timeouts/cancelación; cargas acotadas; no quedan hijos en escenarios de fallo |
-| ☐ W71 | @IsaVonxz-type | UI WebView2 en carga | p95 de búsqueda/controles, scroll, listas y artwork documentados en 1k/10k/50k |
+| ☑ W71 | @IsaVonxz-type | UI WebView2 en carga | Búsqueda fría 50k p95 92.5 ms en 20 procesos; control, scroll, lista y artwork bajo 100 ms p95 en fases enfocadas. [Evidencia](CHANGELOG.md#2026-12-08--w71-corrección-de-fixture-y-ranking-fuzzy) |
 | ☐ W72 | @Excentry | Test prolongado | 8 h en hardware acordado; memoria/handles/procesos sin crecimiento sostenido inexplicado |
-| ☐ W73 | @IsaVonxz-type | Accesibilidad y ventanas Windows | DPI 100–200 %, monitores, teclado, Narrator, foco y restauración comprobados |
-| ☐ W74 | @Excentry | Revisión seguridad/dependencias nativas | DLL search order, orígenes de binarios, ACL, secretos y tools revisados; críticos resueltos |
+| ☑ W73 | @IsaVonxz-type | Accesibilidad y ventanas Windows | Teclado/UIA, Narrator y restauración del foco probados en WebView2. Multi-monitor opcional; evidencia en [CHANGELOG](CHANGELOG.md#2026-12-04--w73-accesibilidad-y-ventanas-windows) |
+| ◐ W74 | @Excentry | Revisión seguridad/dependencias nativas | Revisión estática registrada; pendientes secreto Last.fm embebible, ACL Windows efectiva y comprobación de paquete/runtime. [Evidencia](CHANGELOG.md#2026-12-08--w74-revisión-estática-de-seguridad-windows) |
 | ☐ W75 | Ambos | Actualización fallida y recuperación de datos | Reintento/rollback probado con estado anterior; pérdida de datos no aceptada explicada |
 
-**Presupuestos de rendimiento pendientes:** controles locales p95 <100 ms; búsqueda p95 <100 ms y sin bloqueo perceptible del hilo UI; recursos absolutos después de baseline. Acordar hardware y método antes de medir W71; no bloquea el inicio de W10–W12.
+**Presupuestos de rendimiento:** W71 completada: búsqueda caliente, búsqueda fría y fases enfocadas de control, scroll y lista cumplieron p95 <100 ms en sus cargas documentadas; artwork también quedó medido. Los límites absolutos de recursos siguen pendientes. El hardware y método para W71 quedaron acordados; esto no bloquea el inicio de W10–W12.
 
 ### Fase 8 — Empaquetado, operación y release
 
 | Estado / ID | Responsable | Tarea | Aceptación |
 | --- | --- | --- | --- |
-| ☐ W80 | @Excentry | Verificar `tauri.windows.conf.json` efectivo | NSIS/MSI no asumen compatibilidad; arrays de config merge revisados; recurso libmpv resuelto en instalador |
+| ◐ W80 | @Excentry | Verificar `tauri.windows.conf.json` efectivo | Merge estático revisado; falta comprobar la DLL en MSI/NSIS generados. [Evidencia](CHANGELOG.md#2026-12-08--w80-revisión-estática-de-configuración-tauri-windows) |
 | ☐ W81 | @Excentry | Seleccionar formato inicial de paquete | Propuesta: NSIS por usuario; MSI solo si requisito justifica duplicar QA |
-| ☐ W82 | @Excentry | Pipeline candidato Windows | CI produce artefacto no publicador, commit/version/hash y logs; permisos mínimos |
+| ◐ W82 | @Excentry | Pipeline candidato Windows | CI de DLL existe; falta artifact de app con commit/versión, hashes finales y logs retenidos. [Evidencia](CHANGELOG.md#2026-12-08--w82-revisión-estática-del-pipeline-candidato-windows) |
 | ◐ W83 | @IsaVonxz-type | Ensayo instalar/actualizar/desinstalar. *Pendiente (aplazado): ejecutar en una VM Windows 11 limpia y registrar identidad, hash, upgrade y datos de usuario.* | Script verifica registro, DLL, contenido completo del directorio aislado y shortcuts con target al ejecutable; sintaxis PowerShell pasa. Falta ejecutar en runner limpio y registrar identidad/hash/upgrade/datos de usuario |
 | ◐ W84 | @Excentry | Firma, actualizador y procedencia | Identidad del fork, endpoint, Authenticode y verificación del paquete definidos; upstream no usado accidentalmente — **identidad y marca visible `Ryotunes Omni` implementadas en la UI, backend y metadatos Linux**; identidad técnica `dev.excentry.ryotune-omni`, binarios/socket/datos/paquete aislados de Ryotunes, gates de release actualizados y build Linux verificado (`5d30f76`; revisión de marca en progreso); **faltan**: endpoint del actualizador, Authenticode y verificación de paquete Windows/runtime Windows |
 | ☐ W85 | @Excentry | SBOM y revisión de licencias | DLL, codecs, FFmpeg, yt-dlp, fuentes y skins inventariados; obligaciones atendidas antes de publicar |

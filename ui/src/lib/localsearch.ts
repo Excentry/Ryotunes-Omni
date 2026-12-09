@@ -67,13 +67,27 @@ export function indexCustom<T>(items: T[], titleOf: (item: T) => string, seconda
 	return makeIndex(items, titleOf, secondaryOf);
 }
 
+type DistanceScratch = {
+	previous: number[];
+	current: number[];
+};
+
 /** Bounded Levenshtein. Returns >limit as soon as the word cannot qualify. */
-function editDistanceWithin(a: string, b: string, limit: number): number {
+function editDistanceWithin(a: string, b: string, limit: number, scratch: DistanceScratch): number {
 	if (Math.abs(a.length - b.length) > limit) return limit + 1;
 	if (a === b) return 0;
-	let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+	if (a.length === b.length) {
+		let differences = 0;
+		for (let i = 0; i < a.length; i += 1) {
+			if (a[i] !== b[i]) differences += 1;
+			if (differences > limit) break;
+		}
+		if (differences <= limit) return differences;
+	}
+	let prev = scratch.previous;
+	let cur = scratch.current;
+	for (let j = 0; j <= b.length; j += 1) prev[j] = j;
 	for (let i = 1; i <= a.length; i++) {
-		const cur = new Array<number>(b.length + 1);
 		cur[0] = i;
 		let rowMin = cur[0];
 		for (let j = 1; j <= b.length; j++) {
@@ -85,12 +99,16 @@ function editDistanceWithin(a: string, b: string, limit: number): number {
 			rowMin = Math.min(rowMin, cur[j]);
 		}
 		if (rowMin > limit) return limit + 1;
+		const previousRow = prev;
 		prev = cur;
+		cur = previousRow;
 	}
+	scratch.previous = prev;
+	scratch.current = cur;
 	return prev[b.length];
 }
 
-function fuzzyWordScore(words: string[], token: string): number | null {
+function fuzzyWordScore(words: string[], token: string, scratch: DistanceScratch): number | null {
 	if (token.length < 4) return null;
 	const limit = token.length >= 8 ? 2 : 1;
 	let best = limit + 1;
@@ -98,14 +116,20 @@ function fuzzyWordScore(words: string[], token: string): number | null {
 		if (!word || Math.abs(word.length - token.length) > limit) continue;
 		// Cheap guard before dynamic programming: typo matches usually retain first or last letter.
 		if (word[0] !== token[0] && word.at(-1) !== token.at(-1)) continue;
-		const d = editDistanceWithin(word, token, limit);
+		const d = editDistanceWithin(word, token, limit, scratch);
 		if (d < best) best = d;
 		if (best === 1) break;
 	}
 	return best <= limit ? best : null;
 }
 
-function scoreAt<T>(ix: Indexed<T>, i: number, q: string, terms: string[]): number | null {
+function scoreAt<T>(
+	ix: Indexed<T>,
+	i: number,
+	q: string,
+	terms: string[],
+	scratch: DistanceScratch | null
+): number | null {
 	const name = ix.name[i];
 	const extra = ix.secondary[i];
 	const hay = ix.hay[i];
@@ -128,8 +152,8 @@ function scoreAt<T>(ix: Indexed<T>, i: number, q: string, terms: string[]): numb
 
 	// Typo tolerance is deliberately only for a single meaningful token. It keeps "weknd" useful
 	// without making a two-word query scan every word through edit distance on a 10k-song playlist.
-	if (terms.length === 1) {
-		const distance = fuzzyWordScore(ix.words[i], terms[0]);
+	if (terms.length === 1 && scratch) {
+		const distance = fuzzyWordScore(ix.words[i], terms[0], scratch);
 		if (distance !== null) return 80 + distance;
 	}
 	return null;
@@ -140,13 +164,17 @@ export function match<T>(ix: Indexed<T>, query: string): T[] {
 	const q = normalizeSearchText(query);
 	if (!q) return [];
 	const terms = q.split(' ');
+	const token = terms[0];
+	const scratch = terms.length === 1 && token.length >= 4
+		? { previous: new Array<number>(token.length + 1), current: new Array<number>(token.length + 1) }
+		: null;
 	const hits: { i: number; rank: number }[] = [];
 	for (let i = 0; i < ix.hay.length; i++) {
-		const rank = scoreAt(ix, i, q, terms);
+		const rank = scoreAt(ix, i, q, terms, scratch);
 		if (rank !== null) hits.push({ i, rank });
 	}
 	hits.sort((a, b) => a.rank - b.rank || a.i - b.i);
-	return hits.map((h) => ix.items[h.i]);
+	return hits.map((hit) => ix.items[hit.i]);
 }
 
 // Track lists often re-filter the exact same array on every keystroke. Keep their flattened text in

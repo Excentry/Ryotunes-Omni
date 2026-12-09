@@ -30,6 +30,104 @@ Registro de evidencia, resultados y hallazgos del port a Windows 11. El [roadmap
 
 ## Evidencia por tarea
 
+### 2026-12-06 — W71: rendimiento UI WebView2 bajo carga
+
+- Se añadió un harness de desarrollo en `ui/src/routes/__perf/+page.svelte` y `scripts/dev/performance/`. Ejecuta la búsqueda local y `rowWindow` reales, renderiza `TrackRow` con datos sintéticos y guarda JSON, entorno y logs en `%TEMP%\ryotunes-w71-<fecha>`. La aplicación usa un identificador y perfil aislados; la depuración WebView2 queda enlazada a loopback.
+- Entorno medido: Windows 11 Pro build `26300`, Intel Core i5-13420H, 12 procesadores lógicos, 31.6 GiB RAM, pantalla 1920×1080; WebView2 Edge 158, ventana visible y enfocada, viewport 1245×660 CSS px a DPR 1.375. Node `v26.13.0` y pnpm `12.18.0` difieren de CI (Node 22/pnpm 11). Checkout en `79c5d3f` con cambios locales de W64/W73 y W71.
+- Protocolo: 1k/10k/50k pistas sintéticas deterministas; 10 calentamientos y 100 muestras por métrica. Búsqueda usa prefijo amplio, campo de artista y typo de un carácter. La primera búsqueda es una única muestra fría sobre un array nuevo; búsqueda caliente informa p95. Control, scroll y lista incluyen `tick` y un `requestAnimationFrame`; artwork decodifica en paralelo 24 SVG inline únicos de 96×96, sin transferencia de red. El harness monta 31 `TrackRow` en cada tamaño.
+- Construcción del índice `indexSongs`, medida una vez: 2.8/16.6/94.8 ms en 1k/10k/50k. La búsqueda fría mide la primera llamada completa a `filterSongItems` sobre el array de trabajo sin caché; no incluye una copia adicional y no se mezcla con el p95 caliente.
+- Salida reproducible de esta ejecución: `%TEMP%\ryotunes-w71-20261206T183306Z\w71-webview2.json`, junto con el manifiesto de entorno y logs.
+
+| Elementos | Búsqueda fría, una muestra | Búsqueda caliente p95: prefijo / artista / typo | Despacho de control p95 | Control hasta paint p95 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1k | 8.2 ms | 0.3 / 0.3 / 1.2 ms | 0.1 ms | 7.3 ms |
+| 10k | 51.9 ms | 1.5 / 1.2 / 9.5 ms | 0.1 ms | 112.1 ms |
+| 50k | 395.4 ms | 7.2 / 6.1 / 54.6 ms | 0.1 ms | 122.5 ms |
+
+| Elementos | Scroll hasta paint p95 | Actualización de lista virtualizada hasta paint p95 | Decodificación de 24 artworks p95 |
+| ---: | ---: | ---: | ---: |
+| 1k | 7.2 ms | 7.2 ms | 18.7 ms |
+| 10k | 115.2 ms | 110.6 ms | 20.7 ms |
+| 50k | 123.8 ms | 121.2 ms | 21.7 ms |
+
+- Hallazgo preliminar: la búsqueda caliente queda bajo 100 ms, pero la primera búsqueda de 50k tarda 395.4 ms en una muestra fría (no es p95). Los resultados de control, scroll y lista superiores a 100 ms no registran el foco durante cada muestra; las capturas posteriores por fase, con foco estable, los reemplazan para esa comparación.
+- Límites: son muestras sintéticas, no una biblioteca autenticada ni una reproducción de proveedor real. Artwork excluye red, caché HTTP y `ArtworkImage`; `requestAnimationFrame` no equivale a una medición calibrada input-to-photon. Los logs no muestran solicitudes de playback para IDs `w71-*`.
+- Verificación del harness: `pnpm check` (**PASS**, cero errores/avisos), `pnpm test` (**PASS**, 3 archivos/6 tests; conserva el aviso preexistente de configuración de Vitest), `pnpm build` (**PASS**), parseo PowerShell, `node --check` y `git diff --check` (**PASS**). No se modificó la lógica de producto ni se hizo commit/push.
+
+### 2026-12-06 — W71: diagnóstico de traza
+
+- Se añadieron trazas CDP por perfil y modo de flujo 1k→10k, activación del target y marcas de fase para control, scroll y lista. El benchmark ahora registra foco al inicio y exige foco antes de comenzar.
+- El flujo secuencial bajo traza volvió a medir 10k p95 en 114.0 ms para control, 116.2 ms para scroll y 118.5 ms para lista. Los perfiles aislados de 10k, con foco antes y después, midieron 7.1/7.3/7.2 ms. La diferencia indica que los perfiles aislados no reproducen el estado del flujo completo; no demuestra una causa de producto.
+- En la traza de flujo, máximos observados fueron 2.8 ms para `Layout`, 0.78 ms para `Paint` y 46.54 ms para `FunctionCall`; hubo pausas GC de hasta 74.28 ms. No hay evidencia suficiente para atribuir a GC la p95 completa. La traza terminó con `hasFocus=false` y `dataLossOccurred=true`, por lo que es evidencia diagnóstica parcial, no base para cerrar el gate ni atribuir toda la cadencia de frames.
+- Artefactos: `%TEMP%\\ryotunes-w71-20261206T194200Z\\w71-trace-summary.json`, `w71-benchmark-10k-results.json` y `w71-benchmark-10k.trace.json`. El trace bruto es grande (~191 MB); el harness no lo copia al repositorio.
+- No se cambió lógica de producto. Esta captura quedó limitada por foco perdido y pérdida de eventos; la sección siguiente registra las capturas por fase que siguieron.
+
+### 2026-12-06 — W71: trazas focalizadas por fase
+
+- Se añadieron checkpoints al harness para pausar el flujo secuencial antes de una fase, enfocar WebView2 manualmente y trazar solo esa fase. Las capturas de control, scroll y lista en 10k/50k terminaron con foco antes/después y sin pérdida de eventos.
+
+| Elementos | Control p95 | Scroll p95 (máx.) | Lista p95 (máx.) |
+| ---: | ---: | ---: | ---: |
+| 10k | 7.3 ms | 7.3 ms (14.7 ms) | 9.0 ms (10.8 ms) |
+| 50k | 7.4 ms | 12.4 ms (120.5 ms) | 10.2 ms (12.5 ms) |
+
+- Las fases reproducibles con foco estable cumplen el límite p95 de 100 ms. En 50k scroll hubo una muestra máxima de 120.5 ms y la traza registró ~113 ms de trabajo de GC incremental; coincidencia temporal, no causalidad demostrada.
+- Búsqueda fría de 50k: 316 ms en una muestra directa con foco antes/después; otra fase secuencial midió 319 ms, pero su trace no incluyó eventos del renderer. Una traza directa anterior incluyó un `RunTask` de ~331 ms. Estas son muestras únicas, no p95; el caso frío sigue pendiente de separar indexado y búsqueda y evaluar su relevancia frente a entrada progresiva.
+- El trace del benchmark completo en modo rolling no se usa para atribuir el problema: terminó con foco perdido y `dataLossOccurred=true`. Sus ~114–119 ms para las fases 10k no coinciden con las capturas focalizadas; el harness ahora conserva ambas limitaciones de forma explícita.
+- Artefactos de fase en `%TEMP%\\ryotunes-w71-20261206T200336Z`, `20261206T200622Z`, `20261206T200800Z`, `20261206T201007Z`, `20261206T201410Z`, `20261206T201843Z` y `20261206T202415Z`.
+- No se cambió lógica de producto; una prueba de memoización de palabras difusas no mejoró la búsqueda fría (~316→319 ms) y se revirtió. W71 permanece parcial hasta evaluar el bloqueo de la primera búsqueda y decidir si requiere indexado incremental/background.
+
+### 2026-12-07 — W71: aislamiento de búsqueda fría
+
+- Se corrigió el escenario de traza fría para preparar únicamente 50k pistas. Antes, el modo de fase recorría 1k→10k→50k y permitía que la caché de índice incremental llegara precalentada a la muestra final; por ello, las muestras anteriores de 316–329 ms no representan un índice de 50k completamente frío.
+- En una página recién preparada, con WebView2 enfocado antes/después y sin pérdida de eventos, la primera llamada a `filterSongItems` sobre 50k tardó 325.3 ms (una muestra; no es p95). La traza registró un `EvaluateScript` de 325.8 ms; siete eventos `MinorGC` sumaron 44.3 ms y un `MajorGC` duró 11.8 ms. La captura no permite atribuir el tiempo restante a una fase concreta.
+- Después de esa primera llamada, cinco mediciones independientes de `indexSongs` dieron 85.6–99.5 ms para los datos reactivos y 63.9–74.0 ms para objetos sin proxy; cinco `match` dieron 50.6–70.2 ms y 49.6–65.4 ms, respectivamente. Son mediciones posteriores y no una descomposición de los 325.3 ms fríos.
+- Evidencia: `%TEMP%\\ryotunes-w71-20261208T044620Z\\w71-50000-cold-search-summary.json` y la traza CDP asociada. `pnpm check`, `node --check scripts/dev/performance/win-trace.mjs` y `git diff --check` pasaron.
+- No se modificó la búsqueda de producto. Los datos no bastan para justificar indexado incremental/background: la indexación posterior por sí sola ronda 64–100 ms, mientras la demora fría sigue sin descomposición fiable. W71 permanece parcial hasta aislar el coste de primera ejecución y ranking.
+
+### 2026-12-08 — W71: corrección de fixture y ranking fuzzy
+
+- La muestra de 325.3 ms también usó una lista `$state` profundamente reactiva. La pantalla Library real guarda pistas en `$state.raw`; el harness ahora usa la misma representación. La captura de 325.3 ms no representa ese camino y no debe compararse con los resultados corregidos.
+- Sobre 50k filas raw, la primera búsqueda fría previa a la optimización midió 132.8 ms. Se reutilizan ahora dos buffers locales por consulta para Levenshtein y se evita DP cuando tokens de igual longitud difieren dentro del límite permitido; la semántica de tolerancia y ranking se conserva.
+- Tras el cambio, 20 procesos WebView2 frescos midieron la primera búsqueda de 50k: mediana 86.6 ms, p95 nearest-rank 92.5 ms y máximo 100.2 ms. Cada proceso aportó una muestra; las 20 trazas conservaron foco antes/después y no reportaron pérdida de eventos. El máximo aislado supera 100 ms por 0.2 ms, pero el p95 cumple el presupuesto.
+- En una traza diagnóstica separada, `indexSongs` midió 86.0 ms y el primer ranking fuzzy 23.1 ms; estas mediciones independientes no se suman como sustituto de la medición completa. El harness también compara ranking fuzzy repetido, subcadena y prefijo.
+- `localsearch.check.ts` cubre typo largo de uno y dos cambios, reutilización entre consultas y orden estable en empates. Pasaron el check local, `pnpm check`, `pnpm test` (3 archivos/6 tests; conserva el aviso preexistente de Vitest), `pnpm build`, parseo PowerShell, `node --check scripts/dev/performance/win-trace.mjs` y `git diff --check`.
+- No se justifica indexado incremental/background: el p95 de búsqueda fría cumple el presupuesto. W71 queda completada para el método sintético medido; siguen aplicando sus límites de biblioteca/proveedor real y recursos absolutos.
+
+### 2026-12-08 — W74: revisión estática de seguridad Windows
+
+- Alcance revisado: `src-tauri/tauri.windows.conf.json`, `src-tauri/build.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/login_webview.rs`, `src-tauri/capabilities/*.json`, `src-tauri/src/local_scope.rs`, `crates/core/src/lastfm.rs`, `crates/player/Cargo.toml`, `Cargo.lock`, `scripts/windows/prepare-libmpv.ps1`, `scripts/windows/owned-libmpv/`, `.github/workflows/` y `.gitignore`. Revisión de archivos, sin ejecutar instalador ni inspeccionar ACL de una instalación limpia.
+- La DLL distribuida por la configuración Windows se incluye como recurso en la raíz del bundle. El `build.rs` de `libmpv2-sys` 4.0.1 enlaza `mpv` directamente; no se encontró carga dinámica propia ni una llamada que amplíe la búsqueda DLL. `prepare-libmpv.ps1` fija URL, SHA-256 del archivo, DLL y biblioteca de importación. El build candidato fija revisiones/hashes de fuentes y genera inventario y checksums; esos hashes no demuestran Authenticode, mapeo de fuentes a objetos ni aprobación de licencia. No se inspeccionó el árbol de dependencias importadas de una DLL instalada.
+- Hallazgo pendiente: `src-tauri/build.rs` pasa `RYOTUNES_LASTFM_API_SECRET` a `rustc-env`, y `crates/core/src/lastfm.rs` lo incorpora con `option_env!`. Si un build de distribución recibe el secreto, queda embebido y es recuperable del cliente. El archivo de claves está ignorado y no se leyó ningún valor; la revisión no demuestra que se haya distribuido una clave. Un secreto de cliente no puede mantenerse confidencial en una aplicación de escritorio; antes de distribuir, tratarlo como público y rotar cualquier valor expuesto, o retirar esta integración del cliente y usar un servicio de confianza.
+- Hallazgo pendiente: la app persiste la cookie de sesión de YouTube y la clave de sesión Last.fm en SQLite bajo `app_data_dir`. Se crean directorios por usuario; el código aplica permisos `0700`/`0600` solo en Unix. No hay endurecimiento ACL explícito para Windows en el código revisado. Hace falta comprobar permisos efectivos del directorio/DB en Windows 11 y definir protección y recuperación.
+- `tauri.conf.json` deja CSP en `null`; requiere decisión de política y verificación de compatibilidad antes de distribución. Las capacidades revisadas separan `main` y `mini`, y `build.rs` registra los comandos de aplicación. `local_scope.rs` permite artwork individual o almacenamiento propio, no expone recursivamente carpetas de música.
+- Los workflows inspeccionados conceden permisos mínimos en CI, seguridad y candidatos; los pasos de `pull_request_target` solo consultan datos del PR y llaman la API, sin checkout ni ejecución del código del PR. Algunas referencias de tooling siguen siendo tags o canales mutables (`actions/checkout@v7.0.1`, `dtolnay/rust-toolchain@stable` en el job nativo).
+- Resultado: revisión estática parcial; no se ejecutaron auditorías de advisories ni pruebas de instalador/runtime en esta sesión. W74 sigue abierta hasta resolver el tratamiento del secreto, medir ACL Windows y verificar el paquete y su procedencia en runtime.
+
+### 2026-12-08 — W80: revisión estática de configuración Tauri Windows
+
+- Según la semántica de merge de Tauri v2 (JSON Merge Patch), `bundle.targets` del archivo Windows reemplaza el array base `deb`/`rpm` por `nsis`/`msi`; `bundle.icon` permanece heredado. El objeto `bundle.resources` Windows se añade porque no existe en el base. Las rutas de recursos son relativas a `src-tauri`; la DLL se configura para copiarse a la raíz del paquete.
+- `cargo tauri build --help` confirma que el CLI detecta y mezcla `tauri.windows.conf.json` automáticamente y que el overlay `--config` se aplica encima; `--bundles msi,nsis` restringe los formatos solicitados en el workflow candidato.
+- El workflow `.github/workflows/libmpv-installer-test.yml` compila MSI/NSIS y `test_ci_installers.ps1` instala/desinstala ambos, verifica ubicación y SHA-256 de `libmpv-2.dll`, y comprueba limpieza de la carpeta y shortcuts. No verifica upgrade ni lanza la app; el propio test excluye conservación/eliminación de app-data.
+- Resultado: configuración coherente por inspección, aún sin validar MSI/NSIS generados en este checkout. No se ejecutó instalación/desinstalación local porque alteraría registro, shortcuts y directorios del sistema. W80 queda parcial hasta inspeccionar artefactos Windows reales y su DLL en paquete.
+
+### 2026-12-08 — W82: revisión estática del pipeline candidato Windows
+
+- `.github/workflows/libmpv-candidate.yml` compila un candidato nativo sin publicar releases; fija el contenedor por digest, compila sin red y sube DLL/inputs/evidencia como artifacts con retención de 90 días. El job Windows verifica el pareo del archivo de fuentes, carga la DLL y ejecuta regresión de player. Los permisos declarados son `contents: read`.
+- `.github/workflows/libmpv-installer-test.yml` descarga un artifact elegido por `candidate_run_id`, compila MSI/NSIS aislados, instala y desinstala. Tiene `actions: read` y `contents: read`, pero no publica ni conserva los instaladores como artifacts.
+- Brecha contra W82: el candidato nativo no incluye commit/version de Omni dentro de `candidate.json`; la asociación con commit depende de los metadatos externos de Actions y el artifact expira. El pipeline no produce ni conserva un instalador de aplicación validado con logs y SHA-256 finales. W82 queda parcial hasta contar con artifact no publicador de la app con commit, versión, hashes y logs retenidos según política.
+
+### 2026-12-04 — W73: accesibilidad y ventanas Windows
+
+- La inspección estática detectó que `HomeLayoutDialog` solo permitía reordenar mediante arrastre (`draggable`, `ondragstart`/`ondrop`). Se añadió la alternativa Move up/Move down con nombres accesibles y límites deshabilitados; la región de estado anuncia la nueva posición. El arrastre y el guardado explícito se conservan.
+- `home-layout.test.ts` verifica los movimientos adyacentes, los límites y que la lista original no se mute.
+- Después del cambio: `pnpm test` (**PASS**, 3 archivos/6 tests), `pnpm check` (**PASS**, cero errores/avisos) y `pnpm build` (**PASS**).
+- La pasada en navegador con `pnpm dev` no sirve como sustituto del WebView2: `getCurrentWindow()` falla porque no hay runtime Tauri.
+- `.libmpv/6a6ac973-x64-gpl/mpv.lib` ya estaba presente. Sus SHA-256, junto con los del ZIP y la DLL, coinciden con los fijados en `scripts/windows/prepare-libmpv.ps1`; no se descargó ni regeneró el artefacto. Con esa carpeta añadida a `LIB` y `PATH`, `cargo tauri dev --config scripts/dev/visual-parity/tauri.visual-parity.conf.json` compiló y abrió la aplicación con configuración aislada.
+- Prueba interactiva en WebView2: Tab enfocó visiblemente “Move Jump back in down”; Enter reordenó la fila y UIA expuso “Moved Jump back in to position 2 of 10.” Narrator estaba activo y la persona que probó confirmó que anunció el nombre del botón y la nueva posición. Escape cerró “Edit home” y el foco visible volvió al botón “Edit home”. No se pulsó Save.
+- Evidencia previa de W62 cubre Settings a DPI 100, 125, 150, 175 y 200 %, teclado en los presets y persistencia tras reiniciar; el mínimo lógico de ventana a 200 % y una configuración multi-monitor siguen sin verificarse. Esa evidencia no cubre todas las superficies de W73.
+- W73 completada en pantalla única. La comprobación multi-monitor es opcional y no se realizó por falta de hardware.
+
 ### 2026-12-03 — W62: densidad y presets UI
 
 - `ui/src/lib/theme.svelte.ts` incorpora `uiDensity` al almacenamiento local de apariencia, valida el valor al iniciar y aplica `data-ryo-density` en la raíz. Las instalaciones/preferencias anteriores sin este campo conservan la densidad cómoda por defecto.
@@ -289,9 +387,12 @@ Matriz exhaustiva de comandos, parámetros, resultados, errores y eventos (paylo
 
 ### W63 — Contrato de personalización
 
-- `PERSONALIZATION-CONTRACT.md` propone para la UI de Omni límites entre skins/tokens, preferencias de interfaz, escala del WebView y estado del producto; también distingue el formato de manifiesto v1 de la persistencia local sin versión explícita.
-- La propuesta define reglas para cambios incompatibles, migración futura, fallback, datos inválidos y cobertura por host. Dado que W63 es compartida, queda pendiente la revisión de @Excentry antes de adoptar el contrato entre hosts; no se cambió runtime ni schema compartido.
-- Verificación documental: enlaces internos revisados y `git diff --check` (**PASS**). No se ejecutaron tests de frontend porque no hubo cambios de código.
+- En este checkout, `PERSONALIZATION-CONTRACT.md` no existe aunque aparezca referenciado en el roadmap. El historial contiene una propuesta en `feat/ui-personalization` (`3e632db`), pero esa rama incluye código de W61/W62 que no está en el árbol actual (`ui/src/lib/theme.svelte.ts` no contiene el esquema de preferencias descrito).
+- No se restauró ni adoptó esa propuesta sobre una base de código distinta. W63 sigue pendiente de reconciliar la rama/documento correcto y revisar límites, versionado y migración antes de adoptar cualquier contrato compartido. No se cambió runtime ni schema compartido.
+
+### W64 — Evaluación del editor libre de layout
+
+- Revisión completada: se acepta aplazar el editor libre durante esta fase. La evidencia de W26/W62 y los casos de uso del [ADR](W64-LAYOUT-EDITOR-ADR.md) no identifican un flujo repetible que presets, densidad o paneles actuales no resuelvan. No se implementó ni se probó un prototipo; cualquier implementación futura requiere aprobación y evidencia para reabrir la decisión.
 
 ### W04 — Estado de la matriz de paridad
 
