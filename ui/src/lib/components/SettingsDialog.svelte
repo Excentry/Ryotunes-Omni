@@ -11,6 +11,7 @@
 	import { getVersion } from '@tauri-apps/api/app';
 	import { thumb } from '$lib/thumb';
 	import RyokuSpecimen from '$lib/components/RyokuSpecimen.svelte';
+	import LogViewer from '$lib/components/LogViewer.svelte';
 	import { setInterfaceScale } from '$lib/zoom';
 	import { KEYBIND_GROUPS } from '$lib/shortcuts';
 	import { normalizeSearchText } from '$lib/localsearch';
@@ -695,9 +696,7 @@
 						<p class="mt-0.5 text-sm text-muted-foreground">
 							{t('Warnings and errors are kept in a local, rotating log. Cookies, tokens and signed links are removed before anything is written. Nothing is sent anywhere.')}
 						</p>
-						<div class="mt-2 flex flex-wrap gap-2">
-							<Button variant="outline" size="sm" onclick={() => api.openLogsFolder().catch((e) => toast.error(String(e)))}>{t('Open logs folder')}</Button>
-						</div>
+						<div class="mt-3"><LogViewer /></div>
 					</div>
 					<div class="border-b py-3">
 						<div class="font-medium">Made by</div>
