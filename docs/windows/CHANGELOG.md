@@ -117,6 +117,13 @@ Registro de evidencia, resultados y hallazgos del port a Windows 11. El [roadmap
 - `.github/workflows/libmpv-installer-test.yml` descarga un artifact elegido por `candidate_run_id`, compila MSI/NSIS aislados, instala y desinstala. Tiene `actions: read` y `contents: read`, pero no publica ni conserva los instaladores como artifacts.
 - Brecha contra W82: el candidato nativo no incluye commit/version de Omni dentro de `candidate.json`; la asociación con commit depende de los metadatos externos de Actions y el artifact expira. El pipeline no produce ni conserva un instalador de aplicación validado con logs y SHA-256 finales. W82 queda parcial hasta contar con artifact no publicador de la app con commit, versión, hashes y logs retenidos según política.
 
+### 2026-12-09 — W74: secreto de Last.fm tratado como público
+
+- Decisión de @IsaVonxz-type: el `RYOTUNES_LASTFM_API_SECRET` que `src-tauri/build.rs` incorpora al compilar se considera **público**. El flujo de autenticación de escritorio de Last.fm firma en el cliente, así que el secreto no puede mantenerse confidencial en un ejecutable distribuido.
+- Alcance del riesgo: quien lo extraiga puede hacerse pasar por la aplicación ante Last.fm o consumir su cuota. No obtiene acceso a cuentas de usuario: la clave de sesión de cada persona solo se guarda en su base de datos local (ver ACL abajo).
+- Condiciones para distribuir: los builds de release usan una clave propia del fork, nunca una heredada de Ryotunes; `lastfm.keys` sigue fuera del repositorio; si se detecta abuso, se rota la clave en Last.fm y se publica un build nuevo. Sin cambios de código.
+- Con esto y la ACL medida, **W74 queda completada**. Quedan como mejoras no bloqueantes de la revisión estática: definir una CSP en lugar de `null` y fijar por SHA las acciones que aún usan tags (`actions/checkout@v7.0.1`, `dtolnay/rust-toolchain@stable` en el job nativo).
+
 ### 2026-12-09 — W74/W33: ACL efectiva de los datos en Windows
 
 - `Get-Acl` sobre `%APPDATA%\dev.excentry.ryotune-omni`, su `ryotunes.sqlite` (cookie de YouTube y sesión de Last.fm), `%LOCALAPPDATA%\dev.excentry.ryotune-omni` (caché) y el log de W44 en el perfil aislado: propietario el usuario; tres entradas heredadas de `%APPDATA%`/`%LOCALAPPDATA%`, todas `FullControl`: el usuario, `SYSTEM` y `Administradores`. No hay acceso para `Users`, `Everyone`, `Authenticated Users` ni otras cuentas. No se leyó el contenido de la base de datos.
