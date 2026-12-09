@@ -123,7 +123,13 @@ Registro de evidencia, resultados y hallazgos del port a Windows 11. El [roadmap
 - Continuidad al ocultar/cerrar: en [W43](#w43--ventanas-bandeja-y-segunda-instancia) la ✕ con `close_to_tray` ocultó la ventana y la reproducción siguió avanzando, también tras cerrar el mini player; el retest en `5287e3a` con la DLL `6a6ac973…d13f56` lo repitió en dos pasadas.
 - Quit limpio: con `close_to_tray=false` y desde el menú de bandeja, el proceso salió con código 0 sin procesos, sesión SMTC ni endpoint WebView2 residuales. W21 registró el mismo resultado con el NSIS instalado aislado.
 - Single-instance y dueño único: cada segundo lanzamiento terminó con código 0 y mostró la ventana existente; nunca hubo un segundo proceso ni una segunda sesión SMTC. Al relanzar tras Quit, la cola y la posición se restauraron desde el mismo perfil.
-- Límites: misma máquina de desarrollo, no VM limpia; sin cierre de sesión de Windows, multi-monitor ni S3/hibernación. W24 queda parcial hasta la revisión cruzada de @Excentry.
+- Límites: misma máquina de desarrollo, no VM limpia; sin cierre de sesión de Windows, multi-monitor ni S3/hibernación. Revisión y cierre en la entrada siguiente.
+
+### 2026-12-08 — Revisión de W24 y W25
+
+- La revisión la hizo @IsaVonxz-type con delegación explícita del rol de @Excentry. No es una revisión independiente de dos personas; si @Excentry encuentra un problema, la tarea se reabre.
+- W24, contra el código en `93112a8`: `src-tauri/src/lib.rs` registra `tauri_plugin_single_instance` como primer plugin y un segundo lanzamiento solo muestra la ventana existente, lo que evita dos dueños de SQLite y mpv. `main_window::request_quit` es la única ruta de salida, protegida por `QUITTING` para ejecutarse una vez, y espera `shutdown_for_quit` antes de `exit(0)`; la bandeja y el cierre con `close_to_tray=false` la usan. El código coincide con la evidencia de W21/W43. `cargo test --locked -p ryotunes --lib`: 30/30 con la DLL `6a6ac973…d13f56`. **W24 aprobada.**
+- W25: el criterio (ejecutar fuera del shell de desarrollo, dependencias nativas descubiertas y logs útiles) se cumple con la evidencia del roadmap. Que una DLL ausente solo deje el código `0xC0000135` es propio del cargador de Windows, que falla antes de que la app pueda registrar nada; no bloquea. La DLL de esa prueba (`5816ca7a…`) ya fue sustituida; los builds posteriores de W43 y W80 usan la fijada `6a6ac973…`. **W25 aprobada** con los límites ya registrados.
 
 ### 2026-12-08 — W82: artifact de candidato de aplicación
 
