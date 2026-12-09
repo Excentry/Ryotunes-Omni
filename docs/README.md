@@ -54,6 +54,7 @@ Working notes are in Spanish; the libmpv documents are in English.
 | [windows/CONTRACT-MATRIX.md](windows/CONTRACT-MATRIX.md) | Command and event comparison, Tauri against daemon |
 | [windows/W26-VISUAL-BASELINE.md](windows/W26-VISUAL-BASELINE.md) | Visual baseline, comparison protocol and the classified Linux/Windows differences |
 | [windows/W64-LAYOUT-EDITOR-ADR.md](windows/W64-LAYOUT-EDITOR-ADR.md) | Proposed decision on the Windows layout editor, accessibility and test cost |
+| [windows/W85-SBOM-LICENSE-INVENTORY.md](windows/W85-SBOM-LICENSE-INVENTORY.md) | Current Windows dependency and license inventory, evidence, and closure gates |
 | [windows/w26/](windows/w26/) | Side-by-side Linux/Windows captures referenced by W26 |
 | [windows/W10-CARGO-WINDOWS-INVENTORY.md](windows/W10-CARGO-WINDOWS-INVENTORY.md) | Cargo dependency graph on Windows |
 | `windows/LIBMPV-*.md` | libmpv candidate: source audit, component review, license closure, owned build, validation |

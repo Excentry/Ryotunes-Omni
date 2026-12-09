@@ -117,6 +117,61 @@ Registro de evidencia, resultados y hallazgos del port a Windows 11. El [roadmap
 - `.github/workflows/libmpv-installer-test.yml` descarga un artifact elegido por `candidate_run_id`, compila MSI/NSIS aislados, instala y desinstala. Tiene `actions: read` y `contents: read`, pero no publica ni conserva los instaladores como artifacts.
 - Brecha contra W82: el candidato nativo no incluye commit/version de Omni dentro de `candidate.json`; la asociación con commit depende de los metadatos externos de Actions y el artifact expira. El pipeline no produce ni conserva un instalador de aplicación validado con logs y SHA-256 finales. W82 queda parcial hasta contar con artifact no publicador de la app con commit, versión, hashes y logs retenidos según política.
 
+### 2026-12-08 — W24: evidencia del host integrado
+
+- Lado @IsaVonxz-type consolidado a partir de pruebas ya registradas; no se ejecutó una pasada nueva.
+- Continuidad al ocultar/cerrar: en [W43](#w43--ventanas-bandeja-y-segunda-instancia) la ✕ con `close_to_tray` ocultó la ventana y la reproducción siguió avanzando, también tras cerrar el mini player; el retest en `5287e3a` con la DLL `6a6ac973…d13f56` lo repitió en dos pasadas.
+- Quit limpio: con `close_to_tray=false` y desde el menú de bandeja, el proceso salió con código 0 sin procesos, sesión SMTC ni endpoint WebView2 residuales. W21 registró el mismo resultado con el NSIS instalado aislado.
+- Single-instance y dueño único: cada segundo lanzamiento terminó con código 0 y mostró la ventana existente; nunca hubo un segundo proceso ni una segunda sesión SMTC. Al relanzar tras Quit, la cola y la posición se restauraron desde el mismo perfil.
+- Límites: misma máquina de desarrollo, no VM limpia; sin cierre de sesión de Windows, multi-monitor ni S3/hibernación. W24 queda parcial hasta la revisión cruzada de @Excentry.
+
+### 2026-12-08 — W82: artifact de candidato de aplicación
+
+- `.github/workflows/libmpv-installer-test.yml` ahora guarda logs del build y de instalación, y tras pasar instalación/desinstalación empaqueta el candidato NSIS con `candidate.json` (versión, commit, run, intento, ref y hashes) y `SHA256SUMS.txt`.
+- El artifact de candidato no publica un release y usa retención de 90 días; un artifact separado conserva diagnósticos también cuando falla un paso anterior. El nombre incluye SHA, run e intento para evitar colisiones entre reintentos.
+- Tras la decisión W81, el workflow construye e instala/desinstala NSIS únicamente. MSI queda fuera del candidato de distribución; la ruta MSI de la prueba existente se conserva para validaciones manuales explícitas.
+- `scripts/windows/package-app-candidate.ps1` pasó parseo PowerShell y fixture local: validó metadata, logs copiados y hashes del manifiesto. `git diff --check` pasó. `actionlint` no está instalado y no se ejecutó el workflow en Windows Actions; W82 sigue parcial hasta validar el artifact real, inspeccionar hashes y comprobar la retención efectiva.
+
+### 2026-12-08 — W81: NSIS por usuario
+
+- Decisión de @IsaVonxz-type: NSIS por usuario será el formato inicial; MSI queda fuera salvo que aparezca un requisito concreto de instalación por máquina.
+- Tauri documenta NSIS `currentUser` como instalación para el usuario actual bajo `%LOCALAPPDATA%`, sin requerir privilegios de administrador. Con autorización explícita para cruzar ownership, `tauri.windows.conf.json` limita los targets a `nsis` y fija `installMode: currentUser`.
+- `cargo tauri build --debug --ci --no-sign --bundles nsis -- --locked` pasó con esta configuración y generó un NSIS debug unsigned. No se instaló el paquete ni se probó el comportamiento de instalación.
+- El workflow de candidato W82 deja de construir, probar o incluir MSI. No es decisión de firma, updater ni aprobación de release.
+- `test_ci_installers.ps1` exige ahora que la entrada de desinstalación NSIS pertenezca a `HKEY_CURRENT_USER` y rechaza registro fuera del hive del usuario. El parser PowerShell pasa; falta que Windows Actions ejecute esta aserción sobre el paquete.
+
+### 2026-12-08 — W85: inventario estático de SBOM y licencias Windows
+
+- [Inventario W85](W85-SBOM-LICENSE-INVENTORY.md) enlaza la evidencia existente de Rust, frontend, libmpv/FFmpeg, fuentes, skins, yt-dlp y WebView2, distinguiendo fuentes/lockfiles de contenido probado en instalador.
+- `tauri.windows.conf.json` incluye DLL y avisos del proyecto, mpv, FFmpeg, Fontsource y Hugeicons. No incluye explícitamente ejecutables yt-dlp/FFmpeg ni el árbol `skins/`; esto describe la configuración, no el payload de un instalador final.
+- Se registran diez skins con metadata CC0-1.0 y fuentes incluidas con `OFL.txt`; la presencia de metadata no prueba autorización independiente de cada asset ni inclusión en el instalador.
+- NSIS debug unsigned del checkout: SHA-256 `a525556534a0f2ba0b0845713e03466669468a15eb350d60061b02224a4e0cbb`. Se extrajo sin ejecutar el instalador y los 16 recursos declarados en `tauri.windows.conf.json` coincidieron con sus fuentes por SHA-256; la DLL coincide con `6a6ac973…d13f56`.
+- No se generó SBOM desde un candidato final ni se revisaron legalmente las obligaciones del payload. W85 sigue parcial; el bundle debug no sustituye candidato release y la revisión nativa conserva límites documentados.
+
+### 2026-12-08 — W15: verificación de CI Windows no publicadora
+
+- `.github/workflows/ci.yml` ejecuta en `windows-2025`, concede `contents: read` y selecciona crates portables para tests; también ejecuta checks/build frontend, invariantes de release y formato. No contiene pasos de firma ni publicación.
+- En Windows local, `cargo test --locked -p innertube -p listen-protocol -p ryotunes-protocol -p ryotunes-soundcloud -p ryotunes-tidal -p sync-server` pasó (145 tests; 2 live tests ignorados) y `cargo fmt --all -- --check` pasó. Los checks `pnpm check`, `pnpm test` y `pnpm build` de la revisión UI anterior también pasaron.
+- La revisión confirma alcance/permisos del workflow y la suite seleccionada pasa localmente; no se disparó una ejecución remota nueva. W15 queda completada como configuración de CI no publicadora, no como validación del build completo de la app.
+
+### 2026-12-08 — W11: inventario del entorno MSVC local
+
+- En este host se registraron Rust/Cargo `1.99.1`, target instalado `x86_64-pc-windows-msvc`, Node `26.13.0`, pnpm `12.18.0`, Visual Studio 2022 Build Tools `17.14.37827.9`, MSVC `14.44.35207` y Windows SDK `10.0.26100.0`.
+- Estos valores describen el host local, no una VM limpia. `Get-ComputerInfo` reportó `Windows 10 Pro`, build `26300`; por la discrepancia del nombre/versión del sistema no se usa como evidencia de Windows 11. Node/pnpm tampoco coinciden con el CI del repositorio (Node 22/pnpm 11).
+- W11 queda parcial: falta fijar y probar receta de instalación desde una VM Windows 11 limpia. El check de W10 pasó en el host local, pero no constituye prueba de instalación limpia ni de build/bundle de release.
+
+### 2026-12-08 — W10: revalidación Cargo MSVC x64
+
+- El DLL local ignorado `src-tauri/libmpv-2.dll` tiene SHA-256 `6a6ac973ecb495b6799b32d221fdf357f212f9cbd65bc01599670ed6b9d13f56`. `mpv.lib` está en `.libmpv/6a6ac973-x64-gpl`; no se copiaron ni regeneraron artefactos nativos.
+- Con `VsDevCmd.bat -arch=x64 -host_arch=x64` y esa carpeta antepuesta en `LIB`, `cargo check --locked -p ryotunes --target x86_64-pc-windows-msvc` pasó. Las dos primeras invocaciones fallaron antes de compilar por entorno de linker incompleto; la última corrigió la expansión de `LIB`.
+- W10 queda completada para resolución de grafo y compilación `cargo check`. No se construyeron MSI/NSIS ni se probó ejecución, WebView2 o reproducción; siguen como gates separados.
+
+### 2026-12-08 — W80: verificación de recursos en MSI y NSIS
+
+- `cargo tauri build --debug --ci --no-sign --bundles msi,nsis -- --locked` produjo bundles debug unsigned con el overlay Windows automático; no se ejecutaron los instaladores. El build corrió con la carpeta local fijada de libmpv en `LIB`.
+- Se extrajeron ambos paquetes con 7-Zip. Los 17 payload entries MSI distintos del ejecutable principal coincidieron por SHA-256 con las fuentes del manifiesto WiX; los 16 resources declarados por `tauri.windows.conf.json` coincidieron por SHA-256 en NSIS. El ejecutable principal MSI quedó excluido de la comparación porque Tauri lo parchea con metadata específica del bundle.
+- `libmpv-2.dll` dentro de MSI y NSIS coincide con SHA-256 `6a6ac973ecb495b6799b32d221fdf357f212f9cbd65bc01599670ed6b9d13f56`; ambas incluyen los avisos configurados. W80 queda cerrada para configuración y payload en bundles debug; no valida instalador release, firma, instalación, arranque ni playback.
+
 ### 2026-12-04 — W73: accesibilidad y ventanas Windows
 
 - La inspección estática detectó que `HomeLayoutDialog` solo permitía reordenar mediante arrastre (`draggable`, `ondragstart`/`ondrop`). Se añadió la alternativa Move up/Move down con nombres accesibles y límites deshabilitados; la región de estado anuncia la nueva posición. El arrastre y el guardado explícito se conservan.
