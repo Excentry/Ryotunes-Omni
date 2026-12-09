@@ -201,6 +201,12 @@
           "markdownDescription": "Enables the add_to_queue command without any pre-configured scope."
         },
         {
+          "description": "Enables the cancel_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cancel-download",
+          "markdownDescription": "Enables the cancel_download command without any pre-configured scope."
+        },
+        {
           "description": "Enables the check_for_updates command without any pre-configured scope.",
           "type": "string",
           "const": "allow-check-for-updates",
@@ -211,6 +217,12 @@
           "type": "string",
           "const": "allow-clear-caches",
           "markdownDescription": "Enables the clear_caches command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the clear_download_history command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-clear-download-history",
+          "markdownDescription": "Enables the clear_download_history command without any pre-configured scope."
         },
         {
           "description": "Enables the clear_queued command without any pre-configured scope.",
@@ -247,6 +259,18 @@
           "type": "string",
           "const": "allow-edit-playlist-details",
           "markdownDescription": "Enables the edit_playlist_details command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the enqueue_collection command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-enqueue-collection",
+          "markdownDescription": "Enables the enqueue_collection command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the enqueue_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-enqueue-download",
+          "markdownDescription": "Enables the enqueue_download command without any pre-configured scope."
         },
         {
           "description": "Enables the export_playlist_file command without any pre-configured scope.",
@@ -289,6 +313,24 @@
           "type": "string",
           "const": "allow-get-browse-grid",
           "markdownDescription": "Enables the get_browse_grid command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_download_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-download-settings",
+          "markdownDescription": "Enables the get_download_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_download_tools command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-download-tools",
+          "markdownDescription": "Enables the get_download_tools command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_downloads command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-downloads",
+          "markdownDescription": "Enables the get_downloads command without any pre-configured scope."
         },
         {
           "description": "Enables the get_home command without any pre-configured scope.",
@@ -513,6 +555,12 @@
           "markdownDescription": "Enables the lt_transfer_host command without any pre-configured scope."
         },
         {
+          "description": "Enables the manage_download_tool command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-manage-download-tool",
+          "markdownDescription": "Enables the manage_download_tool command without any pre-configured scope."
+        },
+        {
           "description": "Enables the move_in_queue command without any pre-configured scope.",
           "type": "string",
           "const": "allow-move-in-queue",
@@ -523,6 +571,18 @@
           "type": "string",
           "const": "allow-next-track",
           "markdownDescription": "Enables the next_track command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-download",
+          "markdownDescription": "Enables the open_download command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_download_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-download-folder",
+          "markdownDescription": "Enables the open_download_folder command without any pre-configured scope."
         },
         {
           "description": "Enables the open_external command without any pre-configured scope.",
@@ -627,6 +687,12 @@
           "markdownDescription": "Enables the remove_local_folder command without any pre-configured scope."
         },
         {
+          "description": "Enables the retry_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-retry-download",
+          "markdownDescription": "Enables the retry_download command without any pre-configured scope."
+        },
+        {
           "description": "Enables the ryoku_theme_tokens command without any pre-configured scope.",
           "type": "string",
           "const": "allow-ryoku-theme-tokens",
@@ -691,6 +757,12 @@
           "type": "string",
           "const": "allow-set-album-saved",
           "markdownDescription": "Enables the set_album_saved command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_download_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-download-settings",
+          "markdownDescription": "Enables the set_download_settings command without any pre-configured scope."
         },
         {
           "description": "Enables the set_personal command without any pre-configured scope.",
@@ -843,6 +915,12 @@
           "markdownDescription": "Denies the add_to_queue command without any pre-configured scope."
         },
         {
+          "description": "Denies the cancel_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cancel-download",
+          "markdownDescription": "Denies the cancel_download command without any pre-configured scope."
+        },
+        {
           "description": "Denies the check_for_updates command without any pre-configured scope.",
           "type": "string",
           "const": "deny-check-for-updates",
@@ -853,6 +931,12 @@
           "type": "string",
           "const": "deny-clear-caches",
           "markdownDescription": "Denies the clear_caches command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the clear_download_history command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-clear-download-history",
+          "markdownDescription": "Denies the clear_download_history command without any pre-configured scope."
         },
         {
           "description": "Denies the clear_queued command without any pre-configured scope.",
@@ -889,6 +973,18 @@
           "type": "string",
           "const": "deny-edit-playlist-details",
           "markdownDescription": "Denies the edit_playlist_details command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the enqueue_collection command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-enqueue-collection",
+          "markdownDescription": "Denies the enqueue_collection command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the enqueue_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-enqueue-download",
+          "markdownDescription": "Denies the enqueue_download command without any pre-configured scope."
         },
         {
           "description": "Denies the export_playlist_file command without any pre-configured scope.",
@@ -931,6 +1027,24 @@
           "type": "string",
           "const": "deny-get-browse-grid",
           "markdownDescription": "Denies the get_browse_grid command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_download_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-download-settings",
+          "markdownDescription": "Denies the get_download_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_download_tools command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-download-tools",
+          "markdownDescription": "Denies the get_download_tools command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_downloads command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-downloads",
+          "markdownDescription": "Denies the get_downloads command without any pre-configured scope."
         },
         {
           "description": "Denies the get_home command without any pre-configured scope.",
@@ -1155,6 +1269,12 @@
           "markdownDescription": "Denies the lt_transfer_host command without any pre-configured scope."
         },
         {
+          "description": "Denies the manage_download_tool command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-manage-download-tool",
+          "markdownDescription": "Denies the manage_download_tool command without any pre-configured scope."
+        },
+        {
           "description": "Denies the move_in_queue command without any pre-configured scope.",
           "type": "string",
           "const": "deny-move-in-queue",
@@ -1165,6 +1285,18 @@
           "type": "string",
           "const": "deny-next-track",
           "markdownDescription": "Denies the next_track command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-download",
+          "markdownDescription": "Denies the open_download command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_download_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-download-folder",
+          "markdownDescription": "Denies the open_download_folder command without any pre-configured scope."
         },
         {
           "description": "Denies the open_external command without any pre-configured scope.",
@@ -1269,6 +1401,12 @@
           "markdownDescription": "Denies the remove_local_folder command without any pre-configured scope."
         },
         {
+          "description": "Denies the retry_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-retry-download",
+          "markdownDescription": "Denies the retry_download command without any pre-configured scope."
+        },
+        {
           "description": "Denies the ryoku_theme_tokens command without any pre-configured scope.",
           "type": "string",
           "const": "deny-ryoku-theme-tokens",
@@ -1333,6 +1471,12 @@
           "type": "string",
           "const": "deny-set-album-saved",
           "markdownDescription": "Denies the set_album_saved command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_download_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-download-settings",
+          "markdownDescription": "Denies the set_download_settings command without any pre-configured scope."
         },
         {
           "description": "Denies the set_personal command without any pre-configured scope.",

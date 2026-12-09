@@ -438,6 +438,23 @@ pub fn run() {
             ));
             app.manage(app_state.clone());
 
+            // Downloads share the app data dir for their durable queue/history and reuse the core
+            // SoundCloud client and lyrics/HTTP stack. Active work keeps the backend alive across a
+            // closed window, exactly like playback.
+            let downloads = {
+                let busy_handle = handle.clone();
+                ryotunes_core::downloads::Downloads::new(
+                    sink.clone(),
+                    app_state.soundcloud.clone(),
+                    data_dir.clone(),
+                    std::sync::Arc::new(move |busy| {
+                        main_window::set_downloads_busy(&busy_handle, busy)
+                    }),
+                    Some(app_state.clone()),
+                )?
+            };
+            app.manage(downloads);
+
             // OS media control presses (media keys, MPRIS, Windows taskbar) come off `media_rx`;
             // apply them to the now-managed AppState on the Tauri runtime.
             {
@@ -662,6 +679,18 @@ pub fn run() {
             commands::get_logs,
             commands::log_client_error,
             commands::open_logs_folder,
+            commands::get_download_tools,
+            commands::manage_download_tool,
+            commands::get_download_settings,
+            commands::set_download_settings,
+            commands::get_downloads,
+            commands::enqueue_download,
+            commands::enqueue_collection,
+            commands::cancel_download,
+            commands::retry_download,
+            commands::clear_download_history,
+            commands::open_download,
+            commands::open_download_folder,
             spotify::spotify_status,
             spotify::spotify_sign_in,
             spotify::spotify_sign_out,

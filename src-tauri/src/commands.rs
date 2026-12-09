@@ -1914,6 +1914,94 @@ pub async fn lastfm_status(state: St<'_>) -> Result<serde_json::Value, String> {
     Ok(crate::lastfm::status(&state))
 }
 
+// --- Downloads --------------------------------------------------------------------------------
+//
+// Same names, arguments and results as the daemon's socket methods; the service is shared through
+// `ryotunes-core`. Progress and queue changes arrive as the `downloads-changed` event.
+
+type Dl<'a> = tauri::State<'a, Arc<ryotunes_core::downloads::Downloads>>;
+
+#[tauri::command]
+pub async fn get_download_tools() -> Result<ryotunes_core::downloads::DownloadTools, String> {
+    Ok(ryotunes_core::downloads::Downloads::tools().await)
+}
+
+/// Install (`update = false`) or update yt-dlp/FFmpeg through winget.
+#[tauri::command]
+pub async fn manage_download_tool(
+    tool: ryotunes_core::downloads::Tool,
+    update: bool,
+) -> Result<String, String> {
+    ryotunes_core::downloads::manage_tool(tool, update).await
+}
+
+#[tauri::command]
+pub async fn get_download_settings(
+    downloads: Dl<'_>,
+) -> Result<ryotunes_core::downloads::DownloadSettings, String> {
+    Ok(downloads.settings())
+}
+
+#[tauri::command]
+pub async fn set_download_settings(
+    downloads: Dl<'_>,
+    settings: ryotunes_core::downloads::DownloadSettings,
+) -> Result<ryotunes_core::downloads::DownloadSettings, String> {
+    downloads.set_settings(settings)
+}
+
+#[tauri::command]
+pub async fn get_downloads(downloads: Dl<'_>) -> Result<serde_json::Value, String> {
+    Ok(downloads.snapshot())
+}
+
+#[tauri::command]
+pub async fn enqueue_download(
+    downloads: Dl<'_>,
+    video_id: String,
+    title: String,
+    artists: Option<String>,
+    thumbnail: Option<String>,
+) -> Result<ryotunes_core::downloads::DownloadJob, String> {
+    downloads.enqueue(video_id, title, artists.unwrap_or_default(), thumbnail.unwrap_or_default())
+}
+
+#[tauri::command]
+pub async fn enqueue_collection(
+    downloads: Dl<'_>,
+    entries: Vec<ryotunes_core::downloads::CollectionEntry>,
+) -> Result<serde_json::Value, String> {
+    downloads.enqueue_collection(entries)
+}
+
+#[tauri::command]
+pub async fn cancel_download(downloads: Dl<'_>, id: String) -> Result<(), String> {
+    downloads.cancel(&id)
+}
+
+#[tauri::command]
+pub async fn retry_download(
+    downloads: Dl<'_>,
+    id: String,
+) -> Result<ryotunes_core::downloads::DownloadJob, String> {
+    downloads.retry(&id)
+}
+
+#[tauri::command]
+pub async fn clear_download_history(downloads: Dl<'_>) -> Result<(), String> {
+    downloads.clear_history()
+}
+
+#[tauri::command]
+pub async fn open_download(downloads: Dl<'_>, id: String) -> Result<(), String> {
+    downloads.open(&id)
+}
+
+#[tauri::command]
+pub async fn open_download_folder(downloads: Dl<'_>) -> Result<(), String> {
+    downloads.open_folder()
+}
+
 // --- Diagnostics ------------------------------------------------------------------------------
 
 /// Same contract as the daemon's `get_logs`: newest-first, filtered, already redacted.
