@@ -235,7 +235,7 @@ Las fases son puertas de avance, no fechas. El equipo estima duración después 
 | --- | --- | --- | --- |
 | ☑ W30 | @Excentry | Extraer servicios de negocio necesarios desde daemon. [Evidencia](CHANGELOG.md#2026-12-09--w30w31-descargas-en-core-y-adaptadores-de-plataforma) | Core/servicio testeable sin GTK ni APIs Unix; Linux conserva comportamiento |
 | ◐ W31 | @Excentry | Definir adaptadores de rutas, credenciales, media y procesos. *Pendiente: credenciales y media.* [Evidencia](CHANGELOG.md#2026-12-09--w30w31-descargas-en-core-y-adaptadores-de-plataforma) | Interfaz acotada con tests de éxito/error/cancelación; sin `cfg` disperso en lógica de negocio |
-| ☐ W32 | @IsaVonxz-type | Adaptar host y comandos Tauri a contratos publicados | Cada comando está registrado, capability acotada y conectada a servicio real |
+| ◐ W32 | @IsaVonxz-type | Adaptar host y comandos Tauri a contratos publicados. *Hecho: descargas y diagnóstico. Pendiente: efectos de audio/waveform y proveedores SoundCloud/TIDAL de la [matriz](PARITY-MATRIX.md).* [Evidencia](CHANGELOG.md#2026-12-09--w32-descargas-en-windows) | Cada comando está registrado, capability acotada y conectada a servicio real |
 | ☐ W33 | @Excentry | Adaptar almacenamiento y directorios Windows | Datos/cache en directorio por usuario; ACL y migración comprobadas; fallos reportados |
 | ☑ W34 | @IsaVonxz-type | Contratos UI-host y fixtures. [Evidencia](CHANGELOG.md#w34--fixtures-iniciales-uihost) | Errores, reintentos, cargas, eventos y limpieza cubiertos por fixtures; IPC/eventos y cancelación comprobados aparte en WebView2 real. Los fixtures no se etiquetan como backend integrado |
 | ☐ W35 | Ambos | Revisar compatibilidad Linux de extracciones | Suite afectada corre; owner registra checks y runtime no verificado |
@@ -262,7 +262,7 @@ Cada bloque se implementa de extremo a extremo y se revisa antes de iniciar otro
 | --- | --- | --- | --- | --- |
 | ☐ 1 | Proveedores | Cliente, sesión, audio y recuperación | Flujos de login, selector, estados y errores | Por proveedor comprometido: login/logout, catálogo, reproducción y fallo recuperable |
 | ☐ 2 | Spotify | Transporte elegido, seek, pausa y EOF | UI de estado, controles y errores | Pruebas de audio y ciclo de vida pasan; Premium/restricciones documentadas |
-| ☐ 3 | Descargas | Procesos Windows, cancelación de árbol, queue y publicación | Settings, progreso, cancelar/reintentar, empty/error states | Cerrar UI conserva jobs; cancelar no deja procesos; reinicio recupera el estado |
+| ◐ 3 | Descargas | Procesos Windows, cancelación de árbol, queue y publicación | Settings, progreso, cancelar/reintentar, empty/error states | Cerrar UI conserva jobs; cancelar no deja procesos; reinicio recupera el estado |
 | ☐ 4 | Controles Windows | HWND, SMTC y ciclo de vida del owner | Tray, taskbar, mini-player y metadatos | Controles funcionan tras ocultar/restaurar; no se confunde taskbar con SMTC |
 | ☐ 5 | Audio, letras e integraciones | Filtros, Last.fm/Discord/Listen Together comprometidos | Ajustes, superficies, seek y opt-in | Sin pérdida de estado; integración opcional falla aislada |
 | ☐ 6 | Personalización UI | Contrato/formato de tokens si requiere backend | Skins, temas, presets y preferencias | Skin válida aplica/revierte; valores por defecto fieles a Ryotunes |
