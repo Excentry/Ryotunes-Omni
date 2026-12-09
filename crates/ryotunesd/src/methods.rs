@@ -2401,7 +2401,7 @@ mod tests {
         let me = include_str!("methods.rs");
         for name in list
             .split(',')
-            .map(|s| s.trim().trim_start_matches("commands::"))
+            .map(|s| s.trim().rsplit("::").next().unwrap_or_default())
             .filter(|s| !s.is_empty() && !s.starts_with("generate_handler"))
         {
             assert!(me.contains(&format!("\"{name}\"")), "no socket method for command {name}");
