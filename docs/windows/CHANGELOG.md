@@ -117,6 +117,15 @@ Registro de evidencia, resultados y hallazgos del port a Windows 11. El [roadmap
 - `.github/workflows/libmpv-installer-test.yml` descarga un artifact elegido por `candidate_run_id`, compila MSI/NSIS aislados, instala y desinstala. Tiene `actions: read` y `contents: read`, pero no publica ni conserva los instaladores como artifacts.
 - Brecha contra W82: el candidato nativo no incluye commit/version de Omni dentro de `candidate.json`; la asociación con commit depende de los metadatos externos de Actions y el artifact expira. El pipeline no produce ni conserva un instalador de aplicación validado con logs y SHA-256 finales. W82 queda parcial hasta contar con artifact no publicador de la app con commit, versión, hashes y logs retenidos según política.
 
+### 2026-12-08 — W44: diagnóstico local compartido
+
+- `crates/ryotunesd/src/diagnostics.rs` pasa a `crates/core/src/diagnostics.rs`; el daemon y el host Tauri usan el mismo ring de 2000 entradas y archivo rotado (2 MiB, una generación). Cada host indica su origen (`daemon` o `host`) y nombre de archivo (`daemon.log` o `ryotune-omni.log`). `open_logs_folder` usa Explorer en Windows, `open` en macOS y `xdg-open` en Linux.
+- Toda entrada se redacta antes de llegar al ring o al disco: query y fragmento de URLs (incluidas las firmadas de `googlevideo`), cabeceras `Cookie`/`Set-Cookie`, valores de cookies de sesión de Google, `Authorization`/`Bearer`, pares `token`/`secret`/`password`/`session_key`/`sig` y emails. Puede redactar de más; no deja pasar esos valores.
+- El host Tauri registra `get_logs`, `log_client_error` y `open_logs_folder` en `lib.rs`, `build.rs` (`APP_COMMANDS`) y `permissions/ui.toml`; quedan bajo `allow-ui-commands` (ventanas locales `main` y `mini`). Los avisos y errores de tracing y los panics se capturan con origen `host` en `%APPDATA%\<identificador>\logs\`. Settings ▸ About tiene el botón "Open logs folder"; `api.ts` expone los tres comandos.
+- Comprobaciones en Windows: `cargo test -p ryotunes-core --lib` 225 pasan, 2 ignorados (incluye 7 de diagnóstico, dos nuevos de redacción); `cargo test -p ryotunes --lib` 30/30; `cargo fmt --all -- --check`; `pnpm check` sin errores ni avisos; `pnpm test` 6/6; 17/17 checks puros de UI.
+- Prueba en runtime con perfil aislado (`dev.excentry.ryotune-omni.w44-diagnostics`): en WebView2 real, `log_client_error` con una cookie `SAPISID` y una URL `googlevideo` con `sig` produjo `ryotune-omni.log` con `Cookie: <redacted>`; ni el archivo, ni `get_logs`, ni stderr contenían los valores. El proceso se terminó de forma forzada tras la prueba. No se pulsó el botón de Settings.
+- Pendiente: el daemon Linux (`crates/ryotunesd/src/main.rs`) ahora importa el módulo desde core y no se compiló aquí, por falta de GTK/WebKitGTK en Windows. La UI Svelte aún no tiene visor de logs como `DiagnosticsPage.qml`; la exportación consiste en abrir la carpeta.
+
 ### 2026-12-08 — W24: evidencia del host integrado
 
 - Lado @IsaVonxz-type consolidado a partir de pruebas ya registradas; no se ejecutó una pasada nueva.
