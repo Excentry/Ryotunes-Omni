@@ -1,9 +1,7 @@
 mod app;
 mod auth_events;
 mod browser_auth;
-use ryotunes_core::diagnostics;
-mod download_media;
-mod downloads;
+use ryotunes_core::{diagnostics, downloads};
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod glibc_compat;
 mod gtk_thread;
@@ -103,7 +101,10 @@ fn main() -> anyhow::Result<()> {
             sink.clone(),
             state.soundcloud.clone(),
             data_dir,
-            lifecycle.clone(),
+            {
+                let lifecycle = lifecycle.clone();
+                Arc::new(move |busy| lifecycle.downloads_busy_changed(busy))
+            },
             Some(state.clone()),
         )?;
 

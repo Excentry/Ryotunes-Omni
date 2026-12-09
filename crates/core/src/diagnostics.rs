@@ -289,26 +289,7 @@ pub fn logs_path() -> Option<PathBuf> {
 pub fn open_logs_folder() -> Result<(), String> {
     let path = logs_path().ok_or("Logging is not initialised yet.")?;
     let dir = path.parent().ok_or("The log file has no folder.")?;
-    let opener = if cfg!(target_os = "windows") {
-        "explorer"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let mut child = std::process::Command::new(opener)
-        .arg(dir)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|error| format!("Could not open the logs folder: {error}"))?;
-    // A file manager may stay open for hours; reap it on a blocking thread so a tokio worker
-    // never parks inside `wait`.
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(())
+    crate::platform::open_path(dir)
 }
 
 /// Route panics into the log before the default hook prints them. A daemon that dies on launch

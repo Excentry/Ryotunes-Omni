@@ -1,4 +1,4 @@
-//! Bounded, daemon-owned downloads. Slots live until child processes are reaped, settings are
+//! Bounded, backend-owned downloads. Slots live until child processes are reaped, settings are
 //! frozen when a job is queued, and files are atomically published without replacing existing files.
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
@@ -8,11 +8,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::db::now_secs;
+use crate::host::EventSink;
+use crate::media_ref::MediaRef;
+use crate::platform::{self, ProcessTree};
+use crate::state::AppState;
 use parking_lot::Mutex;
-use ryotunes_core::db::now_secs;
-use ryotunes_core::host::EventSink;
-use ryotunes_core::media_ref::MediaRef;
-use ryotunes_core::state::AppState;
 use ryotunes_soundcloud::SoundCloud;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -20,7 +21,9 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::sync::Notify;
 
-use crate::lifecycle::Lifecycle;
+/// Told whether downloads are queued or running, so a host can stay alive while work is pending
+/// (the Linux daemon's idle exit) and release it once the queue drains.
+pub type BusyObserver = Arc<dyn Fn(bool) + Send + Sync>;
 
 const STATE_FILE: &str = "downloads.json";
 const MAX_ACTIVE_QUEUED: usize = 200;
@@ -74,7 +77,7 @@ pub struct DownloadSettings {
 }
 
 impl DownloadSettings {
-    /// First-run defaults: the XDG Music dir's `Ryotunes Omni/`, original format, one worker, organized
+    /// First-run defaults: the platform Music dir's `Ryotunes Omni/`, original format, one worker, organized
     /// by artist with metadata embedded. Does not touch the filesystem — the folder is created on
     /// the first `set_download_settings` or the first download.
     fn defaults() -> Self {
@@ -306,7 +309,7 @@ struct State {
 struct Inner {
     sink: Arc<dyn EventSink>,
     soundcloud: Arc<SoundCloud>,
-    lifecycle: Arc<Lifecycle>,
+    busy: BusyObserver,
     /// Shared app state, so a finished download can reuse the core lyrics provider/cache and HTTP
     /// client to fetch artwork and lyrics. `None` in unit tests, which never run enrichment.
     app: Option<Arc<AppState>>,
@@ -326,7 +329,7 @@ impl Downloads {
         sink: Arc<dyn EventSink>,
         soundcloud: Arc<SoundCloud>,
         data_dir: PathBuf,
-        lifecycle: Arc<Lifecycle>,
+        busy: BusyObserver,
         app: Option<Arc<AppState>>,
     ) -> anyhow::Result<Arc<Self>> {
         let (settings, mut jobs) = load(&data_dir)?;
@@ -335,7 +338,7 @@ impl Downloads {
         let inner = Arc::new(Inner {
             sink,
             soundcloud,
-            lifecycle,
+            busy,
             app,
             data_dir,
             state: Mutex::new(State { settings, jobs, running: HashMap::new(), stopping: false }),
@@ -752,7 +755,7 @@ impl Inner {
             }
             // Lifecycle reconciliation stays under the same lock as queue mutations. A stale
             // "idle" notification cannot race a newer enqueue and stop the daemon prematurely.
-            self.lifecycle.downloads_busy_changed(
+            (self.busy)(
                 !state.running.is_empty() || state.jobs.iter().any(|job| job.status.is_active()),
             );
         }
@@ -877,7 +880,7 @@ impl Inner {
                 }
             })?
         };
-        let mut group = ProcessGroup(child.id().map(|pid| pid as i32));
+        let mut group = ProcessTree::new(child.id());
         let stdout = child.stdout.take().expect("piped stdout");
         let stderr = child.stderr.take().expect("piped stderr");
         let streams = async {
@@ -896,7 +899,7 @@ impl Inner {
         };
         match result {
             Ok((status, tail)) => {
-                group.0 = None;
+                group.release();
                 match status {
                     Ok(status) if status.success() => Ok(()),
                     Ok(status) => Err(error_message(&tail, status.code())),
@@ -995,12 +998,7 @@ impl Inner {
         std::fs::create_dir_all(&self.data_dir)?;
         let temporary = self.data_dir.join("downloads.json.tmp");
         let result = (|| {
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&temporary)?;
+            let mut file = platform::create_private_file(&temporary)?;
             serde_json::to_writer(
                 &mut file,
                 &PersistedRef { settings: &state.settings, jobs: &state.jobs },
@@ -1008,7 +1006,7 @@ impl Inner {
             file.flush()?;
             file.sync_all()?;
             std::fs::rename(&temporary, self.data_dir.join(STATE_FILE))?;
-            std::fs::File::open(&self.data_dir)?.sync_all()
+            platform::sync_dir(&self.data_dir)
         })();
         let _ = std::fs::remove_file(&temporary);
         result
@@ -1044,23 +1042,6 @@ impl Drop for WorkerSlot {
         }
         self.inner.pump();
         self.inner.finished.notify_waiters();
-    }
-}
-
-struct ProcessGroup(Option<i32>);
-impl ProcessGroup {
-    fn kill(&mut self) {
-        if let Some(pid) = self.0.take() {
-            // Safe: this process group was created for our own live child, never a supplied pid.
-            unsafe {
-                libc::kill(-pid, libc::SIGKILL);
-            }
-        }
-    }
-}
-impl Drop for ProcessGroup {
-    fn drop(&mut self) {
-        self.kill();
     }
 }
 
@@ -1133,14 +1114,7 @@ fn build_command(target: &str, staging: &Path, settings: &DownloadSettings) -> C
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    command.process_group(0).kill_on_drop(true);
-    // Only async-signal-safe operations execute between fork and exec.
-    unsafe {
-        command.pre_exec(|| {
-            libc::nice(10);
-            Ok(())
-        });
-    }
+    platform::background_command(&mut command);
     command
 }
 
@@ -1179,10 +1153,9 @@ async fn read_stream<R: AsyncRead + Unpin>(
 }
 
 fn create_staging(folder: &str, id: &str) -> Result<PathBuf, String> {
-    use std::os::unix::fs::DirBuilderExt;
     let root = Path::new(folder).join(STAGING_DIR);
     std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
-    match std::fs::DirBuilder::new().mode(0o700).create(&root) {
+    match platform::create_private_dir(&root) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             if !std::fs::symlink_metadata(&root).map_err(|error| error.to_string())?.is_dir() {
@@ -1194,9 +1167,7 @@ fn create_staging(folder: &str, id: &str) -> Result<PathBuf, String> {
         }
     }
     let path = root.join(sanitize_component(id));
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&path)
+    platform::create_private_dir(&path)
         .map_err(|error| format!("Could not prepare this download: {error}"))?;
     Ok(path)
 }
@@ -1226,9 +1197,7 @@ fn publish(
     if !parent.canonicalize().map_err(|error| error.to_string())?.starts_with(&root) {
         return Err("The artist folder points outside your download folder.".into());
     }
-    std::fs::File::open(&produced)
-        .and_then(|file| file.sync_all())
-        .map_err(|error| error.to_string())?;
+    platform::sync_file(&produced).map_err(|error| error.to_string())?;
     let stem =
         path.file_stem().and_then(|value| value.to_str()).ok_or("Invalid download filename.")?;
     // Companion artwork/lyrics validated down to regular, non-empty files inside this staging
@@ -1237,7 +1206,7 @@ fn publish(
     // Flush each validated companion to disk before publishing it, matching the audio's durability
     // above. Best-effort: a flush failure must not block saving the file.
     for (_, source) in &companions {
-        let _ = std::fs::File::open(source).and_then(|file| file.sync_all());
+        let _ = platform::sync_file(source);
     }
     for suffix in 0..1000 {
         let destination = if suffix == 0 {
@@ -1359,19 +1328,7 @@ fn file_present(job: &DownloadJob) -> bool {
 }
 
 fn open_path(path: &Path) -> Result<(), String> {
-    let mut child = Command::new("xdg-open")
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| format!("Could not open the folder: {error}"))?;
-    // A folder handler may remain open for hours. Reap asynchronously so an open file manager
-    // cannot hold Tokio's blocking pool (and therefore daemon shutdown) alive.
-    tokio::spawn(async move {
-        let _ = child.wait().await;
-    });
-    Ok(())
+    platform::open_path(path)
 }
 
 fn sanitize_settings(mut settings: DownloadSettings) -> Result<DownloadSettings, String> {
@@ -1464,7 +1421,7 @@ fn trim_history(jobs: &mut Vec<DownloadJob>) {
 }
 
 fn home_dir() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
+    platform::home_dir()
 }
 
 fn parse_progress(line: &str) -> Option<u32> {
@@ -1599,53 +1556,9 @@ fn expand_tilde(raw: &str) -> String {
     }
 }
 
-/// The default download folder: the XDG Music directory's `Ryotunes Omni/`, falling back to
-/// `$HOME/Music/Ryotunes Omni`.
+/// The default download folder: `Ryotunes Omni/` inside the platform's Music directory.
 fn default_music_dir() -> PathBuf {
-    music_root().join("Ryotunes Omni")
-}
-
-/// The user's Music directory: `$XDG_MUSIC_DIR` if absolute, then the `user-dirs.dirs`
-/// `XDG_MUSIC_DIR` entry, else `$HOME/Music`.
-fn music_root() -> PathBuf {
-    if let Some(dir) = std::env::var_os("XDG_MUSIC_DIR") {
-        let p = PathBuf::from(dir);
-        if p.is_absolute() {
-            return p;
-        }
-    }
-    if let Some(p) = xdg_user_music_dir() {
-        return p;
-    }
-    home_dir().join("Music")
-}
-
-/// Parse `XDG_MUSIC_DIR="$HOME/Music"` out of `~/.config/user-dirs.dirs` (or `$XDG_CONFIG_HOME`).
-fn xdg_user_music_dir() -> Option<PathBuf> {
-    let config_home = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| home_dir().join(".config"));
-    let text = std::fs::read_to_string(config_home.join("user-dirs.dirs")).ok()?;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.starts_with('#') {
-            continue;
-        }
-        let Some(rest) = line.strip_prefix("XDG_MUSIC_DIR=") else { continue };
-        let value = rest.trim().trim_matches('"');
-        let expanded = if let Some(tail) = value.strip_prefix("$HOME/") {
-            home_dir().join(tail)
-        } else if value == "$HOME" {
-            home_dir()
-        } else {
-            PathBuf::from(value)
-        };
-        if expanded.is_absolute() {
-            return Some(expanded);
-        }
-    }
-    None
+    platform::music_dir().join("Ryotunes Omni")
 }
 
 fn truncate_chars(s: &str, max: usize) -> String {
@@ -1694,12 +1607,11 @@ mod tests {
     }
 
     fn manager(directory: &Path) -> Arc<Downloads> {
-        let (quit, _) = tokio::sync::mpsc::unbounded_channel();
         Downloads::new(
             Arc::new(Sink),
             Arc::new(SoundCloud::new(directory.join("soundcloud"))),
             directory.join("state"),
-            Lifecycle::new(quit),
+            Arc::new(|_| {}),
             None,
         )
         .unwrap()
@@ -1945,6 +1857,7 @@ mod tests {
         assert_eq!(Path::new(&second).parent().unwrap(), directory.0);
     }
 
+    #[cfg(unix)]
     #[test]
     fn symlinked_staging_and_audio_are_rejected() {
         use std::os::unix::fs::symlink;
@@ -1989,7 +1902,7 @@ mod tests {
             .unwrap()
             .clone();
         assert_eq!(frozen["settings"]["format"], "original");
-        assert!(frozen["settings"]["path"].as_str().unwrap().ends_with("/music"));
+        assert!(Path::new(frozen["settings"]["path"].as_str().unwrap()).ends_with("music"));
         manager.shutdown().await;
         assert_eq!(manager.snapshot()["activeCount"], 0);
         assert_eq!(manager.snapshot()["queuedCount"], 0);

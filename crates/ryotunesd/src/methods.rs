@@ -33,7 +33,7 @@ use crate::server::{Connection, Dispatch};
 pub struct Methods {
     pub state: Arc<AppState>,
     pub quit: tokio::sync::mpsc::UnboundedSender<()>,
-    pub downloads: Arc<crate::downloads::Downloads>,
+    pub downloads: Arc<ryotunes_core::downloads::Downloads>,
 }
 
 fn arg<T: DeserializeOwned>(params: &Value, key: &str) -> Result<T, ErrorBody> {
@@ -1026,7 +1026,8 @@ impl Dispatch for Methods {
                 ok(self.downloads.enqueue(video_id, title, artists, thumbnail).map_err(err)?)
             }
             "enqueue_collection" => {
-                let entries = arg::<Vec<crate::downloads::CollectionEntry>>(&params, "entries")?;
+                let entries =
+                    arg::<Vec<ryotunes_core::downloads::CollectionEntry>>(&params, "entries")?;
                 ok(self.downloads.enqueue_collection(entries).map_err(err)?)
             }
             "cancel_download" => {

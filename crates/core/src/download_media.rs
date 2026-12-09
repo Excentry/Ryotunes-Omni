@@ -11,7 +11,7 @@
 //! the file we actually downloaded — not merely the first search hit, which ranks remixes and
 //! live cuts next to the original.
 //!
-//! Lyrics reuse [`ryotunes_core::lyrics::get_lyrics`] and its cache/provider chain (LRCLIB and the
+//! Lyrics reuse [`crate::lyrics::get_lyrics`] and its cache/provider chain (LRCLIB and the
 //! rest) under one overall timeout. The plain text is embedded in the audio tag; a synced `.lrc`
 //! (or plain `.txt`) sidecar is written next to it.
 //!
@@ -21,12 +21,12 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::lyrics::{get_lyrics, Lyrics, LyricsRequest};
+use crate::state::AppState;
 use lofty::config::WriteOptions;
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::tag::{Accessor, ItemKey, Tag};
-use ryotunes_core::lyrics::{get_lyrics, Lyrics, LyricsRequest};
-use ryotunes_core::state::AppState;
 use serde::Deserialize;
 
 use crate::downloads::DownloadJob;
@@ -231,7 +231,7 @@ async fn itunes_artwork(
     if term.trim().is_empty() {
         return Ok(None);
     }
-    let mut resp = ryotunes_core::http::client()
+    let mut resp = crate::http::client()
         .get("https://itunes.apple.com/search")
         .query(&[
             ("media", "music"),
@@ -349,7 +349,7 @@ async fn fetch_image(url: &str) -> Result<Artwork, String> {
 /// A GET whose body is capped at `max` bytes (via `Content-Length` and while streaming) and whose
 /// total time is capped by `timeout`.
 async fn fetch_bounded(url: &str, max: usize, timeout: Duration) -> Result<Vec<u8>, String> {
-    let mut resp = ryotunes_core::http::client()
+    let mut resp = crate::http::client()
         .get(url)
         .timeout(timeout)
         .send()
@@ -538,7 +538,7 @@ struct ItunesResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ryotunes_core::lyrics::LyricLine;
+    use crate::lyrics::LyricLine;
 
     #[test]
     fn staged_tag_write_preserves_a_recognizable_audio_format() {
