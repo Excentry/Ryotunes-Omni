@@ -115,7 +115,7 @@ jobs:
         id: installer-test
         shell: pwsh
         run: |
-          & scripts/windows/owned-libmpv/test_ci_installers.ps1 -NsisPath $env:NSIS -ExpectedDllHash 6a6ac973ecb495b6799b32d221fdf357f212f9cbd65bc01599670ed6b9d13f56 2>&1 |
+          & scripts/windows/owned-libmpv/test_ci_installers.ps1 -NsisPath $env:NSIS -ExpectedDllHash 6a6ac973ecb495b6799b32d221fdf357f212f9cbd65bc01599670ed6b9d13f56 *>&1 |
             Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'installer-test.log')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
