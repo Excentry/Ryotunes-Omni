@@ -23,12 +23,13 @@
 		Vynil02Icon,
 		DashboardSquare02Icon,
 		Share08Icon,
-		PreferenceVerticalIcon
+		PreferenceVerticalIcon,
+		Download04Icon
 	} from '@hugeicons/core-free-icons';
 	import * as api from '$lib/api';
 	import type { SongItem } from '$lib/api';
 	import { anchorMenu, ctxHost, fitMenu, menuKeys, NO_ANCHOR, toBody } from '$lib/menu';
-	import { addPick, enqueue, openShare, personal, ratingOf, removePick, startRadio, toggleRating } from '$lib/player.svelte';
+	import { addPick, enqueue, openShare, personal, ratingOf, removePick, startRadio, toast, toggleRating } from '$lib/player.svelte';
 	import { t } from '$lib/i18n.svelte';
 	import TempoPitchDialog from './TempoPitchDialog.svelte';
 
@@ -74,6 +75,20 @@
 	// play target), so its click must not reach the row's onplay (e.g. replacing the queue with the
 	// playlist). The popup itself now lives at <body> and no longer bubbles into the row, but these
 	// stay: they cost nothing and the trigger still needs them.
+	async function download() {
+		try {
+			const job = await api.enqueueDownload({
+				videoId: song.video_id,
+				title: song.title,
+				artists: song.artists,
+				thumbnail: song.thumbnail
+			});
+			toast.success(job.status === 'completed' ? t('Already downloaded') : t('Added to downloads'));
+		} catch (e) {
+			toast.error(String(e));
+		}
+	}
+
 	function run(e: MouseEvent, action?: () => void) {
 		e.stopPropagation();
 		menuOpen = false;
@@ -148,6 +163,12 @@
 				onclick={(e) => run(e, () => startRadio('song', song.video_id, song.title))}
 			>
 				<HugeiconsIcon icon={Radio02Icon} class="h-4 w-4" /> {t('Start radio')}
+			</button>
+			<button
+				class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
+				onclick={(e) => run(e, download)}
+			>
+				<HugeiconsIcon icon={Download04Icon} class="h-4 w-4" /> {t('Download')}
 			</button>
 		{/if}
 		

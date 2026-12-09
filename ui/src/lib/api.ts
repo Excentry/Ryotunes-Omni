@@ -712,6 +712,84 @@ export const lastfmDisconnect = () => invoke<void>('lastfm_disconnect');
 export const onLastfmState = (cb: (s: LastfmState) => void): Promise<UnlistenFn> =>
 	listen<LastfmState>('lastfm-state', (e) => cb(e.payload));
 
+// --- Downloads --------------------------------------------------------------------------------------
+
+export type DownloadFormat = 'original' | 'mp3' | 'opus';
+export type DownloadStatus = 'queued' | 'downloading' | 'completed' | 'failed' | 'cancelled';
+export interface DownloadSettings {
+	path: string;
+	format: DownloadFormat;
+	workers: number;
+	organizeByArtist: boolean;
+	embedMetadata: boolean;
+}
+export interface DownloadJob {
+	id: string;
+	videoId: string;
+	title: string;
+	artists: string;
+	thumbnail: string;
+	status: DownloadStatus;
+	progress: number;
+	filePath?: string | null;
+	error?: string | null;
+	source: string;
+	collection?: string | null;
+	collectionKind?: string | null;
+	createdAt: number;
+	finishedAt?: number | null;
+	warnings?: string[];
+}
+export interface DownloadsSnapshot {
+	/** Newest first. */
+	jobs: DownloadJob[];
+	activeCount: number;
+	queuedCount: number;
+}
+export interface CollectionResult {
+	added: number;
+	alreadyDownloaded: number;
+	skipped: number;
+	alreadyPaths: string[];
+}
+export interface ToolStatus {
+	path: string | null;
+	version: string | null;
+}
+export interface DownloadTools {
+	ready: boolean;
+	ytDlp: ToolStatus;
+	ffmpeg: ToolStatus;
+}
+export interface CollectionEntry {
+	videoId: string;
+	title: string;
+	artists: string;
+	thumbnail: string;
+	collection?: string;
+	collectionKind?: string;
+}
+export const getDownloadTools = () => invoke<DownloadTools>('get_download_tools');
+export type DownloadTool = 'yt-dlp' | 'ffmpeg';
+/** Installs (or with `update`, updates) the tool through winget on Windows; resolves to a message. */
+export const manageDownloadTool = (tool: DownloadTool, update: boolean) =>
+	invoke<string>('manage_download_tool', { tool, update });
+export const getDownloadSettings = () => invoke<DownloadSettings>('get_download_settings');
+export const setDownloadSettings = (settings: DownloadSettings) =>
+	invoke<DownloadSettings>('set_download_settings', { settings });
+export const getDownloads = () => invoke<DownloadsSnapshot>('get_downloads');
+export const enqueueDownload = (song: { videoId: string; title: string; artists?: string; thumbnail?: string }) =>
+	invoke<DownloadJob>('enqueue_download', song);
+export const enqueueCollection = (entries: CollectionEntry[]) =>
+	invoke<CollectionResult>('enqueue_collection', { entries });
+export const cancelDownload = (id: string) => invoke<void>('cancel_download', { id });
+export const retryDownload = (id: string) => invoke<DownloadJob>('retry_download', { id });
+export const clearDownloadHistory = () => invoke<void>('clear_download_history');
+export const openDownload = (id: string) => invoke<void>('open_download', { id });
+export const openDownloadFolder = () => invoke<void>('open_download_folder');
+export const onDownloadsChanged = (cb: (s: DownloadsSnapshot) => void): Promise<UnlistenFn> =>
+	listen<DownloadsSnapshot>('downloads-changed', (e) => cb(e.payload));
+
 // --- Diagnostics ------------------------------------------------------------------------------------
 
 export interface LogEntry {
