@@ -70,6 +70,77 @@ fn xdg_user_music_dir() -> Option<PathBuf> {
     None
 }
 
+/// Find a command-line tool the way a shell would, plus the per-user install locations of common
+/// Windows package managers (winget links, Scoop shims). An app started before the tool was
+/// installed keeps its old `PATH`, so those folders are searched explicitly.
+pub fn find_executable(name: &str) -> Option<PathBuf> {
+    let file = if cfg!(windows) { format!("{name}.exe") } else { name.to_owned() };
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    if cfg!(windows) {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let winget = PathBuf::from(local).join("Microsoft").join("WinGet");
+            dirs.push(winget.join("Links"));
+            dirs.extend(winget_package_dirs(&winget.join("Packages")));
+        }
+        dirs.push(home_dir().join("scoop").join("shims"));
+    }
+    dirs.into_iter()
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(&file))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Where winget leaves portable tools when it cannot create a link (symlinks need Developer Mode
+/// or elevation): it adds the package folder to the user's `PATH`, which a running app does not
+/// see. Each package folder, its `bin`, and one level of versioned subfolders with their `bin`.
+fn winget_package_dirs(packages: &Path) -> Vec<PathBuf> {
+    let children = |dir: &Path| -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                    .map(|entry| entry.path())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut dirs = Vec::new();
+    for package in children(packages) {
+        dirs.push(package.join("bin"));
+        for nested in children(&package) {
+            dirs.push(nested.join("bin"));
+            dirs.push(nested);
+        }
+        dirs.push(package);
+    }
+    dirs
+}
+
+/// `std::fs::canonicalize`, but in the form users and other programs expect. On Windows the
+/// standard call returns a verbatim `\\?\C:\…` path; the prefix is dropped for ordinary drive
+/// paths and kept for UNC shares and paths too long to work without it.
+pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
+    let canonical = std::fs::canonicalize(path)?;
+    if cfg!(windows) {
+        let text = canonical.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            let drive = rest.as_bytes();
+            if drive.len() >= 3
+                && drive[0].is_ascii_alphabetic()
+                && drive[1] == b':'
+                && drive[2] == b'\\'
+                && rest.len() < 248
+            {
+                return Ok(PathBuf::from(rest));
+            }
+        }
+    }
+    Ok(canonical)
+}
+
 /// Reveal a file or folder in the desktop's file manager. The opener may stay alive for hours, so
 /// it is reaped on a plain thread and never holds an async runtime open.
 pub fn open_path(path: &Path) -> Result<(), String> {
@@ -228,6 +299,39 @@ mod tests {
         sync_dir(dir.path()).unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"audio", "sync never truncates");
         assert!(sync_file(&dir.path().join("missing")).is_err());
+    }
+
+    #[test]
+    fn executables_are_found_on_path_and_missing_ones_are_not() {
+        let shell = if cfg!(windows) { "cmd" } else { "sh" };
+        let found = find_executable(shell).expect("the system shell is on PATH");
+        assert!(found.is_absolute() && found.is_file());
+        assert!(find_executable("ryotunes-no-such-tool-7f3a").is_none());
+    }
+
+    #[test]
+    fn winget_package_folders_are_searched_to_their_bin_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let flat = root.path().join("yt-dlp.yt-dlp_Microsoft.Winget.Source_8wekyb3d8bbwe");
+        let nested = root
+            .path()
+            .join("Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe")
+            .join("ffmpeg-9.1-full_build");
+        std::fs::create_dir_all(&flat).unwrap();
+        std::fs::create_dir_all(nested.join("bin")).unwrap();
+        let dirs = winget_package_dirs(root.path());
+        assert!(dirs.contains(&flat));
+        assert!(dirs.contains(&nested.join("bin")));
+        assert!(winget_package_dirs(&root.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn canonical_paths_are_plain_absolute_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let canonical = canonicalize(dir.path()).unwrap();
+        assert!(canonical.is_absolute() && canonical.is_dir());
+        assert!(!canonical.to_string_lossy().starts_with(r"\\?\"), "{}", canonical.display());
+        assert_eq!(canonicalize(&canonical.join(".")).unwrap(), canonical);
     }
 
     #[test]

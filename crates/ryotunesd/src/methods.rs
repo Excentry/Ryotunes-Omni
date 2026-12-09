@@ -1013,6 +1013,13 @@ impl Dispatch for Methods {
             "lastfm_status" => ok(ryotunes_core::lastfm::status(st)),
 
             // --- downloads -------------------------------------------------------------------
+            "get_download_tools" => ok(ryotunes_core::downloads::Downloads::tools().await),
+            "manage_download_tool" => ok(ryotunes_core::downloads::manage_tool(
+                arg(&params, "tool")?,
+                arg::<Option<bool>>(&params, "update")?.unwrap_or(false),
+            )
+            .await
+            .map_err(err)?),
             "get_download_settings" => ok(self.downloads.settings()),
             "set_download_settings" => {
                 ok(self.downloads.set_settings(arg(&params, "settings")?).map_err(err)?)

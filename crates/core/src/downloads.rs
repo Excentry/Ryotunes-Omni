@@ -177,6 +177,129 @@ fn is_youtube_id(id: &str) -> bool {
     id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+// --- external tools ----------------------------------------------------------------------------
+
+/// One external tool as the client renders it. `version` is `None` when the tool is missing or
+/// did not answer its version flag within a few seconds.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolStatus {
+    pub path: Option<String>,
+    pub version: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadTools {
+    pub ready: bool,
+    pub yt_dlp: ToolStatus,
+    pub ffmpeg: ToolStatus,
+}
+
+/// A download helper the app can install or update through winget on Windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Tool {
+    YtDlp,
+    Ffmpeg,
+}
+
+impl Tool {
+    /// winget package ids, checked against the winget source on 2026-12-09.
+    fn winget_id(self) -> &'static str {
+        match self {
+            Tool::YtDlp => "yt-dlp.yt-dlp",
+            Tool::Ffmpeg => "Gyan.FFmpeg",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Tool::YtDlp => "yt-dlp",
+            Tool::Ffmpeg => "FFmpeg",
+        }
+    }
+}
+
+/// winget results that are not failures for this purpose.
+const WINGET_UPDATE_NOT_APPLICABLE: i32 = 0x8A15_002Bu32 as i32;
+const WINGET_ALREADY_INSTALLED: i32 = 0x8A15_0061u32 as i32;
+const WINGET_NO_PACKAGE_FOUND: i32 = 0x8A15_0014u32 as i32;
+const WINGET_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// Install (`update = false`) or update a helper with winget, without a console window. The app
+/// never redistributes these tools: winget fetches them from their publishers, and they stay
+/// current through the same channel. Returns a short message for the UI. Other platforms keep the
+/// tools current through the system package manager, which already lists them as dependencies.
+pub async fn manage_tool(tool: Tool, update: bool) -> Result<String, String> {
+    if !cfg!(windows) {
+        return Err(format!(
+            "Install or update {} with your system package manager.",
+            tool.label()
+        ));
+    }
+    let winget = platform::find_executable("winget").ok_or_else(|| {
+        format!(
+            "winget is not available on this computer. Install {} manually, then check again.",
+            tool.label()
+        )
+    })?;
+    let mut command = Command::new(winget);
+    command
+        .arg(if update { "upgrade" } else { "install" })
+        .args(["--id", tool.winget_id(), "--exact", "--silent"])
+        .args(["--accept-package-agreements", "--accept-source-agreements"])
+        .arg("--disable-interactivity")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    platform::background_command(&mut command);
+    let output = tokio::time::timeout(WINGET_TIMEOUT, command.output())
+        .await
+        .map_err(|_| format!("winget did not finish installing {} in time.", tool.label()))?
+        .map_err(|error| format!("Could not start winget: {error}"))?;
+    let code = output.status.code().unwrap_or(-1);
+    match (code, update) {
+        (0, false) => Ok(format!("{} installed.", tool.label())),
+        (0, true) => Ok(format!("{} updated.", tool.label())),
+        (WINGET_ALREADY_INSTALLED, _) => Ok(format!("{} is already installed.", tool.label())),
+        (WINGET_UPDATE_NOT_APPLICABLE, _) => Ok(format!("{} is already up to date.", tool.label())),
+        (WINGET_NO_PACKAGE_FOUND, true) => Err(format!(
+            "{} was not installed with winget. Update it with the tool you installed it with.",
+            tool.label()
+        )),
+        _ => {
+            let detail = String::from_utf8_lossy(&output.stdout);
+            let last = detail.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or("");
+            Err(format!(
+                "winget could not {} {} (code {code:#x}). {}",
+                if update { "update" } else { "install" },
+                tool.label(),
+                truncate_chars(last, 200)
+            ))
+        }
+    }
+}
+
+async fn tool_status(name: &str, version_flag: &str) -> ToolStatus {
+    let Some(path) = platform::find_executable(name) else {
+        return ToolStatus { path: None, version: None };
+    };
+    let mut command = Command::new(&path);
+    command.arg(version_flag).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    platform::background_command(&mut command);
+    let output = tokio::time::timeout(Duration::from_secs(10), command.output()).await;
+    let version = match output {
+        Ok(Ok(output)) if output.status.success() => String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .next()
+            .map(|line| truncate_chars(line.trim(), 120)),
+        _ => None,
+    }
+    .filter(|line| !line.is_empty());
+    ToolStatus { path: Some(path.to_string_lossy().into_owned()), version }
+}
+
 // --- collection downloads + smart dedup ------------------------------------------------------
 /// One track a collection (playlist/album) offered for batch download. camelCase on the wire,
 /// mirroring the download job's field names so the client sends what it already renders.
@@ -653,6 +776,18 @@ impl Downloads {
         open_path(Path::new(&path))
     }
 
+    /// Whether yt-dlp and FFmpeg can be found, where, and which version each reports. Downloads
+    /// need both: yt-dlp fetches the audio and calls FFmpeg to extract, convert and tag it.
+    pub async fn tools() -> DownloadTools {
+        let (yt_dlp, ffmpeg) =
+            tokio::join!(tool_status("yt-dlp", "--version"), tool_status("ffmpeg", "-version"));
+        DownloadTools {
+            ready: yt_dlp.version.is_some() && ffmpeg.version.is_some(),
+            yt_dlp,
+            ffmpeg,
+        }
+    }
+
     pub async fn shutdown(&self) {
         {
             let mut state = self.inner.state.lock();
@@ -1065,7 +1200,11 @@ fn apply_result(job: &mut DownloadJob, result: Result<String, String>) {
 
 fn build_command(target: &str, staging: &Path, settings: &DownloadSettings) -> Command {
     let template = format!("{}/audio.%(ext)s", staging.to_string_lossy().replace('%', "%%"));
-    let mut command = Command::new("yt-dlp");
+    let mut command =
+        Command::new(platform::find_executable("yt-dlp").unwrap_or_else(|| "yt-dlp".into()));
+    if let Some(ffmpeg) = platform::find_executable("ffmpeg") {
+        command.arg("--ffmpeg-location").arg(ffmpeg);
+    }
     command
         .args([
             "--ignore-config",
@@ -1348,7 +1487,7 @@ fn sanitize_settings(mut settings: DownloadSettings) -> Result<DownloadSettings,
     }
     std::fs::create_dir_all(&path)
         .map_err(|error| format!("Could not create the download folder: {error}"))?;
-    let path = path.canonicalize().map_err(|error| error.to_string())?;
+    let path = platform::canonicalize(&path).map_err(|error| error.to_string())?;
     if !path.is_dir() {
         return Err("The download destination is not a folder.".into());
     }
