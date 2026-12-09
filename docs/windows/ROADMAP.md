@@ -233,8 +233,8 @@ Las fases son puertas de avance, no fechas. El equipo estima duración después 
 
 | Estado / ID | Responsable | Tarea | Aceptación |
 | --- | --- | --- | --- |
-| ☐ W30 | @Excentry | Extraer servicios de negocio necesarios desde daemon | Core/servicio testeable sin GTK ni APIs Unix; Linux conserva comportamiento |
-| ☐ W31 | @Excentry | Definir adaptadores de rutas, credenciales, media y procesos | Interfaz acotada con tests de éxito/error/cancelación; sin `cfg` disperso en lógica de negocio |
+| ☑ W30 | @Excentry | Extraer servicios de negocio necesarios desde daemon. [Evidencia](CHANGELOG.md#2026-12-09--w30w31-descargas-en-core-y-adaptadores-de-plataforma) | Core/servicio testeable sin GTK ni APIs Unix; Linux conserva comportamiento |
+| ◐ W31 | @Excentry | Definir adaptadores de rutas, credenciales, media y procesos. *Pendiente: credenciales y media.* [Evidencia](CHANGELOG.md#2026-12-09--w30w31-descargas-en-core-y-adaptadores-de-plataforma) | Interfaz acotada con tests de éxito/error/cancelación; sin `cfg` disperso en lógica de negocio |
 | ☐ W32 | @IsaVonxz-type | Adaptar host y comandos Tauri a contratos publicados | Cada comando está registrado, capability acotada y conectada a servicio real |
 | ☐ W33 | @Excentry | Adaptar almacenamiento y directorios Windows | Datos/cache en directorio por usuario; ACL y migración comprobadas; fallos reportados |
 | ☑ W34 | @IsaVonxz-type | Contratos UI-host y fixtures. [Evidencia](CHANGELOG.md#w34--fixtures-iniciales-uihost) | Errores, reintentos, cargas, eventos y limpieza cubiertos por fixtures; IPC/eventos y cancelación comprobados aparte en WebView2 real. Los fixtures no se etiquetan como backend integrado |
