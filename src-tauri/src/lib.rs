@@ -19,8 +19,8 @@ use std::time::Duration;
 use innertube::{Clients, InnerTube, Locale, Session};
 use player::{Player, PlayerEvent};
 use ryotunes_core::{
-    cipher, db, discord, lastfm, listentogether, local, lyrics, media, orchestrator, potoken,
-    radio, state,
+    cipher, db, diagnostics, discord, lastfm, listentogether, local, lyrics, media, orchestrator,
+    potoken, radio, state,
 };
 use tauri::{Emitter, Manager};
 
@@ -219,12 +219,20 @@ pub fn run() {
 
     // Public builds stay quiet by default so normal playback does not become a listening-history
     // log. Developers can opt into detail with RUST_LOG=info (or a narrower target filter).
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "warn,app_lib=warn,discord_rich_presence=error".into()),
-        )
-        .init();
+    {
+        use tracing_subscriber::layer::SubscriberExt as _;
+        use tracing_subscriber::util::SubscriberInitExt as _;
+
+        diagnostics::install_panic_hook("host");
+        tracing_subscriber::registry()
+            .with(
+                tracing_subscriber::EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| "warn,app_lib=warn,discord_rich_presence=error".into()),
+            )
+            .with(tracing_subscriber::fmt::layer())
+            .with(diagnostics::CaptureLayer::new("host"))
+            .init();
+    }
 
     // On Hyprland the compositor owns float/tile policy. Install the exact main-window rule before
     // Tauri creates a visible surface; the config keeps main hidden until the SPA has mounted.
@@ -251,6 +259,7 @@ pub fn run() {
             // location (XDG_DATA_HOME on Linux).
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
+            diagnostics::Diagnostics::install(&data_dir.join("logs"), "ryotune-omni.log");
 
             // Large, disposable audio belongs in the cache location instead of application data.
             // If a platform cannot provide a cache directory, keep it private under app data rather
@@ -650,6 +659,9 @@ pub fn run() {
             commands::lastfm_disconnect,
             commands::lastfm_status,
             commands::open_external,
+            commands::get_logs,
+            commands::log_client_error,
+            commands::open_logs_folder,
             spotify::spotify_status,
             spotify::spotify_sign_in,
             spotify::spotify_sign_out,

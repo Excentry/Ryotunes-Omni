@@ -105,4 +105,7 @@ commands.allow = [
   "lastfm_disconnect",
   "lastfm_status",
   "open_external",
+  "get_logs",
+  "log_client_error",
+  "open_logs_folder",
 ]

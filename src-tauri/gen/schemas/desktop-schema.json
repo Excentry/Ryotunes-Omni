@@ -327,6 +327,12 @@
           "markdownDescription": "Enables the get_local_library command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_logs command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-logs",
+          "markdownDescription": "Enables the get_logs command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_lyrics command without any pre-configured scope.",
           "type": "string",
           "const": "allow-get-lyrics",
@@ -355,6 +361,12 @@
           "type": "string",
           "const": "allow-get-playlist-more",
           "markdownDescription": "Enables the get_playlist_more command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_provider command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-provider",
+          "markdownDescription": "Enables the get_provider command without any pre-configured scope."
         },
         {
           "description": "Enables the get_queue command without any pre-configured scope.",
@@ -409,6 +421,12 @@
           "type": "string",
           "const": "allow-listening-stats",
           "markdownDescription": "Enables the listening_stats command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the log_client_error command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-log-client-error",
+          "markdownDescription": "Enables the log_client_error command without any pre-configured scope."
         },
         {
           "description": "Enables the login_webview command without any pre-configured scope.",
@@ -511,6 +529,12 @@
           "type": "string",
           "const": "allow-open-external",
           "markdownDescription": "Enables the open_external command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_logs_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-logs-folder",
+          "markdownDescription": "Enables the open_logs_folder command without any pre-configured scope."
         },
         {
           "description": "Enables the open_mini command without any pre-configured scope.",
@@ -693,6 +717,12 @@
           "markdownDescription": "Enables the set_playlist_sort command without any pre-configured scope."
         },
         {
+          "description": "Enables the set_provider command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-provider",
+          "markdownDescription": "Enables the set_provider command without any pre-configured scope."
+        },
+        {
           "description": "Enables the set_repeat command without any pre-configured scope.",
           "type": "string",
           "const": "allow-set-repeat",
@@ -721,6 +751,30 @@
           "type": "string",
           "const": "allow-sign-out",
           "markdownDescription": "Enables the sign_out command without any pre-configured scope."
+        },
+        {
+          "description": "Allows the main surface to sign in to Spotify and choose the browsing catalogue.",
+          "type": "string",
+          "const": "allow-spotify",
+          "markdownDescription": "Allows the main surface to sign in to Spotify and choose the browsing catalogue."
+        },
+        {
+          "description": "Enables the spotify_sign_in command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-spotify-sign-in",
+          "markdownDescription": "Enables the spotify_sign_in command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the spotify_sign_out command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-spotify-sign-out",
+          "markdownDescription": "Enables the spotify_sign_out command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the spotify_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-spotify-status",
+          "markdownDescription": "Enables the spotify_status command without any pre-configured scope."
         },
         {
           "description": "Enables the start_radio command without any pre-configured scope.",
@@ -915,6 +969,12 @@
           "markdownDescription": "Denies the get_local_library command without any pre-configured scope."
         },
         {
+          "description": "Denies the get_logs command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-logs",
+          "markdownDescription": "Denies the get_logs command without any pre-configured scope."
+        },
+        {
           "description": "Denies the get_lyrics command without any pre-configured scope.",
           "type": "string",
           "const": "deny-get-lyrics",
@@ -943,6 +1003,12 @@
           "type": "string",
           "const": "deny-get-playlist-more",
           "markdownDescription": "Denies the get_playlist_more command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_provider command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-provider",
+          "markdownDescription": "Denies the get_provider command without any pre-configured scope."
         },
         {
           "description": "Denies the get_queue command without any pre-configured scope.",
@@ -997,6 +1063,12 @@
           "type": "string",
           "const": "deny-listening-stats",
           "markdownDescription": "Denies the listening_stats command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the log_client_error command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-log-client-error",
+          "markdownDescription": "Denies the log_client_error command without any pre-configured scope."
         },
         {
           "description": "Denies the login_webview command without any pre-configured scope.",
@@ -1099,6 +1171,12 @@
           "type": "string",
           "const": "deny-open-external",
           "markdownDescription": "Denies the open_external command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_logs_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-logs-folder",
+          "markdownDescription": "Denies the open_logs_folder command without any pre-configured scope."
         },
         {
           "description": "Denies the open_mini command without any pre-configured scope.",
@@ -1281,6 +1359,12 @@
           "markdownDescription": "Denies the set_playlist_sort command without any pre-configured scope."
         },
         {
+          "description": "Denies the set_provider command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-provider",
+          "markdownDescription": "Denies the set_provider command without any pre-configured scope."
+        },
+        {
           "description": "Denies the set_repeat command without any pre-configured scope.",
           "type": "string",
           "const": "deny-set-repeat",
@@ -1309,6 +1393,24 @@
           "type": "string",
           "const": "deny-sign-out",
           "markdownDescription": "Denies the sign_out command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the spotify_sign_in command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-spotify-sign-in",
+          "markdownDescription": "Denies the spotify_sign_in command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the spotify_sign_out command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-spotify-sign-out",
+          "markdownDescription": "Denies the spotify_sign_out command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the spotify_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-spotify-status",
+          "markdownDescription": "Denies the spotify_status command without any pre-configured scope."
         },
         {
           "description": "Denies the start_radio command without any pre-configured scope.",

@@ -1914,6 +1914,40 @@ pub async fn lastfm_status(state: St<'_>) -> Result<serde_json::Value, String> {
     Ok(crate::lastfm::status(&state))
 }
 
+// --- Diagnostics ------------------------------------------------------------------------------
+
+/// Same contract as the daemon's `get_logs`: newest-first, filtered, already redacted.
+#[tauri::command]
+pub async fn get_logs(
+    level: Option<String>,
+    source: Option<String>,
+    query: Option<String>,
+    limit: Option<usize>,
+) -> Result<serde_json::Value, String> {
+    Ok(crate::diagnostics::snapshot(
+        level.as_deref().unwrap_or("warn"),
+        source.as_deref().unwrap_or("all"),
+        query.as_deref().unwrap_or(""),
+        limit.unwrap_or(500).clamp(1, 2000),
+    ))
+}
+
+#[tauri::command]
+pub async fn log_client_error(
+    message: String,
+    target: Option<String>,
+    level: Option<String>,
+) -> Result<(), String> {
+    let level = if level.as_deref() == Some("warn") { "warn" } else { "error" };
+    crate::diagnostics::record(level, "client", target.as_deref().unwrap_or("client"), &message);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_logs_folder() -> Result<(), String> {
+    crate::diagnostics::open_logs_folder()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
