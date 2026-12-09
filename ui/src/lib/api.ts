@@ -712,6 +712,29 @@ export const lastfmDisconnect = () => invoke<void>('lastfm_disconnect');
 export const onLastfmState = (cb: (s: LastfmState) => void): Promise<UnlistenFn> =>
 	listen<LastfmState>('lastfm-state', (e) => cb(e.payload));
 
+// --- Diagnostics ------------------------------------------------------------------------------------
+
+export interface LogEntry {
+	ts: number;
+	level: 'error' | 'warn' | 'info';
+	source: 'host' | 'daemon' | 'client';
+	target: string;
+	message: string;
+}
+export interface LogSnapshot {
+	entries: LogEntry[];
+	total: number;
+	errors: number;
+	warnings: number;
+	path: string;
+	fileBytes: number;
+}
+export const getLogs = (opts: { level?: 'all' | 'warn' | 'error'; source?: string; query?: string; limit?: number } = {}) =>
+	invoke<LogSnapshot>('get_logs', opts);
+export const logClientError = (message: string, target?: string, level: 'warn' | 'error' = 'error') =>
+	invoke<void>('log_client_error', { message, target, level });
+export const openLogsFolder = () => invoke<void>('open_logs_folder');
+
 // --- Spotify ----------------------------------------------------------------------------------------
 
 export type Provider = 'youtube' | 'spotify';
