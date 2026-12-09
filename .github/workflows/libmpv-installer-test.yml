@@ -96,7 +96,7 @@ jobs:
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version 2.12.4 --locked
 
-      - name: Build isolated MSI and NSIS installers
+      - name: Build isolated NSIS installer
         shell: pwsh
         run: |
           $config = Join-Path $env:RUNNER_TEMP 'tauri-ci-candidate.json'
@@ -104,15 +104,58 @@ jobs:
             productName = 'Ryotunes Omni CI Candidate'
             identifier = 'dev.excentry.ryotune-omni.libmpv-ci'
           } | ConvertTo-Json | Set-Content -LiteralPath $config -Encoding utf8
-          cargo tauri build --config $config --bundles msi,nsis -- --locked
+          cargo tauri build --config $config --bundles nsis -- --locked 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'tauri-build.log')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $msi = @(Get-ChildItem target/release/bundle/msi -Filter '*.msi' -File -Recurse)
           $nsis = @(Get-ChildItem target/release/bundle/nsis -Filter '*-setup.exe' -File -Recurse)
-          if ($msi.Count -ne 1) { throw "Expected one MSI, found $($msi.Count)" }
           if ($nsis.Count -ne 1) { throw "Expected one NSIS setup, found $($nsis.Count)" }
-          "MSI=$($msi[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "NSIS=$($nsis[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Install and uninstall both packages
+      - name: Install and uninstall NSIS package
+        id: installer-test
         shell: pwsh
-        run: scripts/windows/owned-libmpv/test_ci_installers.ps1 -MsiPath $env:MSI -NsisPath $env:NSIS -ExpectedDllHash 6a6ac973ecb495b6799b32d221fdf357f212f9cbd65bc01599670ed6b9d13f56
+        run: |
+          & scripts/windows/owned-libmpv/test_ci_installers.ps1 -NsisPath $env:NSIS -ExpectedDllHash 6a6ac973ecb495b6799b32d221fdf357f212f9cbd65bc01599670ed6b9d13f56 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'installer-test.log')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package validated application candidate
+        if: steps.installer-test.outcome == 'success'
+        shell: pwsh
+        run: |
+          $appVersion = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $output = Join-Path $env:RUNNER_TEMP 'ryotune-windows-candidate'
+          $logs = @(
+            (Join-Path $env:RUNNER_TEMP 'tauri-build.log'),
+            (Join-Path $env:RUNNER_TEMP 'installer-test.log')
+          )
+          ./scripts/windows/package-app-candidate.ps1 `
+            -NsisPath $env:NSIS `
+            -OutputDirectory $output `
+            -Version $appVersion `
+            -Commit $env:GITHUB_SHA `
+            -RunId $env:GITHUB_RUN_ID `
+            -RunAttempt $env:GITHUB_RUN_ATTEMPT `
+            -Ref $env:GITHUB_REF `
+            -LogPaths $logs
+
+      - name: Upload validated application candidate
+        if: steps.installer-test.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ryotune-windows-candidate-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ryotune-windows-candidate
+          retention-days: 90
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload Windows candidate diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ryotune-windows-candidate-logs-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/tauri-build.log
+            ${{ runner.temp }}/installer-test.log
+          retention-days: 90
+          if-no-files-found: warn

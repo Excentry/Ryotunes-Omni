@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory = $true)]
+    [Parameter(Mandatory = $false)]
     [string]$MsiPath,
     [Parameter(Mandatory = $true)]
     [string]$NsisPath,
@@ -114,36 +114,38 @@ function Invoke-Installer($FilePath, [string[]]$Arguments, $Label, [int[]]$Allow
     }
 }
 
-if (-not (Test-Path -LiteralPath $MsiPath)) { throw "MSI missing: $MsiPath" }
+if ($MsiPath -and -not (Test-Path -LiteralPath $MsiPath)) { throw "MSI missing: $MsiPath" }
 if (-not (Test-Path -LiteralPath $NsisPath)) { throw "NSIS installer missing: $NsisPath" }
 
-$msiLog = Join-Path $env:RUNNER_TEMP 'candidate-msi-install.log'
-$msiUninstallLog = Join-Path $env:RUNNER_TEMP 'candidate-msi-uninstall.log'
-Invoke-Installer 'msiexec.exe' @('/i', "`"$MsiPath`"", '/qn', '/norestart', '/l*v', "`"$msiLog`"") 'MSI install' @(0, 3010)
-$msiEntry = @(Get-InstalledProduct)
-if ($msiEntry.Count -ne 1) { throw "Expected one MSI uninstall registration, found $($msiEntry.Count)" }
-$msiExecutable = Assert-InstalledPayload $msiEntry[0] 'MSI'
-$msiInstallDir = Split-Path -Parent $msiExecutable
-$msiShortcuts = @(Get-ShortcutsToExecutable $msiExecutable)
-$msiResources = @(Get-ChildItem -LiteralPath $msiInstallDir -File -Recurse)
-$msiLicenses = @($msiResources | Where-Object { $_.FullName -match '[\\/]licenses?[\\/]' })
-Write-Host "INFO: MSI identity=$($msiEntry[0].DisplayName); version=$($msiEntry[0].DisplayVersion); installDir=$msiInstallDir; DLL SHA-256=$ExpectedDllHash; payloadFiles=$($msiResources.Count); shortcuts=$($msiShortcuts.Count)"
-foreach ($file in $msiLicenses) { Write-Host "MSI LICENSE: $($file.FullName.Substring($msiInstallDir.Length).TrimStart('\'))" }
-foreach ($shortcut in $msiShortcuts) { Write-Host "MSI SHORTCUT: $shortcut" }
-Write-Host "PASS: MSI installed candidate executable and matching DLL at $msiExecutable"
+if ($MsiPath) {
+    $msiLog = Join-Path $env:RUNNER_TEMP 'candidate-msi-install.log'
+    $msiUninstallLog = Join-Path $env:RUNNER_TEMP 'candidate-msi-uninstall.log'
+    Invoke-Installer 'msiexec.exe' @('/i', "`"$MsiPath`"", '/qn', '/norestart', '/l*v', "`"$msiLog`"") 'MSI install' @(0, 3010)
+    $msiEntry = @(Get-InstalledProduct)
+    if ($msiEntry.Count -ne 1) { throw "Expected one MSI uninstall registration, found $($msiEntry.Count)" }
+    $msiExecutable = Assert-InstalledPayload $msiEntry[0] 'MSI'
+    $msiInstallDir = Split-Path -Parent $msiExecutable
+    $msiShortcuts = @(Get-ShortcutsToExecutable $msiExecutable)
+    $msiResources = @(Get-ChildItem -LiteralPath $msiInstallDir -File -Recurse)
+    $msiLicenses = @($msiResources | Where-Object { $_.FullName -match '[\\/]licenses?[\\/]' })
+    Write-Host "INFO: MSI identity=$($msiEntry[0].DisplayName); version=$($msiEntry[0].DisplayVersion); installDir=$msiInstallDir; DLL SHA-256=$ExpectedDllHash; payloadFiles=$($msiResources.Count); shortcuts=$($msiShortcuts.Count)"
+    foreach ($file in $msiLicenses) { Write-Host "MSI LICENSE: $($file.FullName.Substring($msiInstallDir.Length).TrimStart('\'))" }
+    foreach ($shortcut in $msiShortcuts) { Write-Host "MSI SHORTCUT: $shortcut" }
+    Write-Host "PASS: MSI installed candidate executable and matching DLL at $msiExecutable"
 
-$productCode = [regex]::Match([string]$msiEntry[0].UninstallString, '\{[0-9A-Fa-f-]{36}\}').Value
-if (-not $productCode) { $productCode = [regex]::Match([string]$msiEntry[0].PSChildName, '\{[0-9A-Fa-f-]{36}\}').Value }
-if (-not $productCode) { throw 'Could not determine MSI product code for uninstall' }
-Invoke-Installer 'msiexec.exe' @('/x', $productCode, '/qn', '/norestart', '/l*v', "`"$msiUninstallLog`"") 'MSI uninstall' @(0, 3010)
-if (@(Get-InstalledProduct).Count -ne 0) { throw 'MSI uninstall registration remains after uninstall' }
-if (Test-Path -LiteralPath $msiExecutable) { throw "MSI uninstall left executable behind: $msiExecutable" }
-if (Test-Path -LiteralPath (Join-Path $msiInstallDir 'libmpv-2.dll')) {
-    throw "MSI uninstall left candidate DLL behind: $(Join-Path $msiInstallDir 'libmpv-2.dll')"
+    $productCode = [regex]::Match([string]$msiEntry[0].UninstallString, '\{[0-9A-Fa-f-]{36}\}').Value
+    if (-not $productCode) { $productCode = [regex]::Match([string]$msiEntry[0].PSChildName, '\{[0-9A-Fa-f-]{36}\}').Value }
+    if (-not $productCode) { throw 'Could not determine MSI product code for uninstall' }
+    Invoke-Installer 'msiexec.exe' @('/x', $productCode, '/qn', '/norestart', '/l*v', "`"$msiUninstallLog`"") 'MSI uninstall' @(0, 3010)
+    if (@(Get-InstalledProduct).Count -ne 0) { throw 'MSI uninstall registration remains after uninstall' }
+    if (Test-Path -LiteralPath $msiExecutable) { throw "MSI uninstall left executable behind: $msiExecutable" }
+    if (Test-Path -LiteralPath (Join-Path $msiInstallDir 'libmpv-2.dll')) {
+        throw "MSI uninstall left candidate DLL behind: $(Join-Path $msiInstallDir 'libmpv-2.dll')"
+    }
+    Assert-InstallDirectoryClean $msiInstallDir 'MSI'
+    Assert-ShortcutsRemoved $msiShortcuts 'MSI'
+    Write-Host 'PASS: MSI uninstalled and removed registration, payload, package directory contents, and shortcuts'
 }
-Assert-InstallDirectoryClean $msiInstallDir 'MSI'
-Assert-ShortcutsRemoved $msiShortcuts 'MSI'
-Write-Host 'PASS: MSI uninstalled and removed registration, payload, package directory contents, and shortcuts'
 
 $nsisInstallDir = Join-Path $env:RUNNER_TEMP 'ryotune-nsis-install'
 Invoke-Installer $NsisPath @('/S', "/D=$nsisInstallDir") 'NSIS install'
@@ -158,10 +160,14 @@ if (-not $uninstaller) { $uninstaller = Get-ChildItem -LiteralPath $nsisInstallD
 if (-not $uninstaller) { throw 'NSIS uninstaller executable missing' }
 $nsisRegistration = @(Get-NSISRegistration $nsisInstallDir)
 if ($nsisRegistration.Count -eq 0) { throw 'NSIS uninstall registration was not found for the isolated install directory' }
+$nsisUserRegistration = @($nsisRegistration | Where-Object { ([string]$_.PSPath) -match '(?i)(HKEY_CURRENT_USER|HKCU:)' })
+if ($nsisUserRegistration.Count -ne $nsisRegistration.Count) {
+    throw 'NSIS per-user install created a registration outside the current-user registry hive'
+}
 $nsisShortcuts = @(Get-ShortcutsToExecutable $nsisExecutable)
 $nsisResources = @(Get-ChildItem -LiteralPath $nsisInstallDir -File -Recurse)
 $nsisLicenses = @($nsisResources | Where-Object { $_.FullName -match '[\\/]licenses?[\\/]' })
-Write-Host "INFO: NSIS identity=$($nsisRegistration[0].DisplayName); version=$($nsisRegistration[0].DisplayVersion); installDir=$nsisInstallDir; DLL SHA-256=$nsisHash; payloadFiles=$($nsisResources.Count); shortcuts=$($nsisShortcuts.Count)"
+Write-Host "INFO: NSIS identity=$($nsisRegistration[0].DisplayName); version=$($nsisRegistration[0].DisplayVersion); registryHive=HKEY_CURRENT_USER; installDir=$nsisInstallDir; DLL SHA-256=$nsisHash; payloadFiles=$($nsisResources.Count); shortcuts=$($nsisShortcuts.Count)"
 foreach ($file in $nsisLicenses) { Write-Host "NSIS LICENSE: $($file.FullName.Substring($nsisInstallDir.Length).TrimStart('\'))" }
 foreach ($shortcut in $nsisShortcuts) { Write-Host "NSIS SHORTCUT: $shortcut" }
 Write-Host "PASS: NSIS installed candidate executable and matching DLL at $nsisExecutable"
@@ -172,4 +178,4 @@ if (@(Get-NSISRegistration $nsisInstallDir).Count -ne 0) { throw 'NSIS uninstall
 Assert-InstallDirectoryClean $nsisInstallDir 'NSIS'
 Assert-ShortcutsRemoved $nsisShortcuts 'NSIS'
 Write-Host 'PASS: NSIS uninstalled and removed registration, payload, package directory contents, and shortcuts'
-Write-Host 'INFO: Neither package was launched; per-user app-data preservation/removal was not exercised.'
+Write-Host 'INFO: The package was not launched; per-user app-data preservation/removal was not exercised.'
