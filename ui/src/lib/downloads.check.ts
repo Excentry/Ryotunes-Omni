@@ -2,6 +2,7 @@ import type { DownloadJob, DownloadTools } from './api.ts';
 import {
 	INSTALL_COMMANDS,
 	canRetryJob,
+	collectionEntries,
 	failureSuggestsUpdate,
 	jobStatusLabel,
 	missingToolCommands,
@@ -59,5 +60,16 @@ ok(failureSuggestsUpdate(failed('ERROR: [youtube] abc: Sign in to confirm you ar
 ok(failureSuggestsUpdate(failed('ERROR: unable to extract nsig function')), 'nsig failure suggests update');
 ok(!failureSuggestsUpdate(failed('Download cancelled.')), 'cancellation does not');
 ok(!failureSuggestsUpdate({ ...job('q', 'queued'), error: '[youtube]' }), 'only failed jobs');
+
+const songs = [
+	{ video_id: 'jNQXAC9IVRw', title: 'Zoo', artists: 'jawed', thumbnail: 'https://i.ytimg.com/x.jpg' },
+	{ video_id: 'LOCAL:C:\\Music\\a.flac', title: 'Local', artists: 'me' },
+	{ video_id: 'RYOTUNES_RADIO:abc', title: 'Radio', artists: '' },
+	{ video_id: 'sc:track:42', title: 'Cloud', artists: 'sc' }
+];
+const entries = collectionEntries(songs, 'My mix', 'playlist');
+ok(entries.map((e) => e.videoId).join() === 'jNQXAC9IVRw,sc:track:42', 'local files and radio are left out');
+ok(entries.every((e) => e.collection === 'My mix' && e.collectionKind === 'playlist'), 'entries carry the collection');
+ok(entries[1].thumbnail === '', 'missing thumbnail becomes empty');
 
 console.log('ok');

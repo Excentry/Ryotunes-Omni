@@ -1,4 +1,24 @@
-import type { DownloadJob, DownloadTools } from './api.ts';
+import type { CollectionEntry, DownloadJob, DownloadTools, SongItem } from './api.ts';
+
+const NOT_DOWNLOADABLE = /^(LOCAL:|RYOTUNES_RADIO:)/;
+
+/** Batch entries for an album or playlist; local files and radio stations are left out. */
+export function collectionEntries(
+	items: readonly SongItem[],
+	collection: string,
+	kind: 'album' | 'playlist'
+): CollectionEntry[] {
+	return items
+		.filter((item) => item.video_id && !NOT_DOWNLOADABLE.test(item.video_id))
+		.map((item) => ({
+			videoId: item.video_id,
+			title: item.title,
+			artists: item.artists ?? '',
+			thumbnail: item.thumbnail ?? '',
+			collection,
+			collectionKind: kind
+		}));
+}
 
 /** winget package ids checked against the winget source on 2026-12-09. */
 export const INSTALL_COMMANDS = {

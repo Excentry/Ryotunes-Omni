@@ -24,6 +24,7 @@
     import ErrorState from "$lib/components/ErrorState.svelte";
     import ArtistLine from "$lib/components/ArtistLine.svelte";
     import ExplicitIcon from "$lib/components/ExplicitIcon.svelte";
+    import DownloadAllButton from "$lib/components/DownloadAllButton.svelte";
     import { Skeleton } from "$lib/components/ui/skeleton";
     import * as api from "$lib/api";
     import type { AlbumPage, BrowseItem } from "$lib/api";
@@ -364,6 +365,16 @@
                     <HugeiconsIcon icon={ShuffleIcon} class="h-4 w-4" /> {t("Shuffle")}
                 </button>
                 
+                {#if !isLocal}
+                    <DownloadAllButton
+                        items={album.items}
+                        name={album.title ?? t("Album")}
+                        kind="album"
+                        partial={!!album.continuation}
+                        class="flex cursor-pointer items-center gap-2 rounded-full border px-5 py-2.5 text-sm font-semibold transition hover:bg-accent/10 disabled:opacity-50"
+                    />
+                {/if}
+
                 {#if !isLocal}
                     <button
                         class="flex cursor-pointer items-center gap-2 rounded-full border px-5 py-2.5 text-sm font-semibold transition hover:bg-accent/10 disabled:opacity-50"

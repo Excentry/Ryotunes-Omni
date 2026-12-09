@@ -31,6 +31,7 @@
 	import TrackFilter, { filterTracks } from '$lib/components/TrackFilter.svelte';
 	import TrackRowSkeleton from '$lib/components/TrackRowSkeleton.svelte';
 	import ErrorState from '$lib/components/ErrorState.svelte';
+	import DownloadAllButton from '$lib/components/DownloadAllButton.svelte';
 	import * as api from '$lib/api';
 	import { ON_REPEAT_ID, RECENTLY_PLAYED_ID, REDISCOVER_ID } from '$lib/api';
 	import type { BrowseItem, PlaylistPage, SongItem } from '$lib/api';
@@ -818,6 +819,13 @@
 								<HugeiconsIcon icon={PlayIcon} class="h-4 w-4" />
 								{t(preparing || resorting ? 'Sorting…' : 'Play')}
 							</Button>
+							<DownloadAllButton
+								items={pl.items}
+								name={pl.title ?? t('Playlist')}
+								kind="playlist"
+								partial={!!pl.continuation}
+								class="inline-flex h-8 items-center gap-2 rounded-md border px-3 text-sm font-medium transition hover:bg-accent/10 disabled:opacity-50"
+							/>
 							{#if confirmingDelete}
 								<div class="flex items-center gap-2 rounded-lg border border-destructive/40 px-2 py-1">
 									<span class="text-xs text-muted-foreground">{t('Delete this playlist?')}</span>
