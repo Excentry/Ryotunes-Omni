@@ -6,6 +6,7 @@ mod atomic_file;
 pub mod catalog_match;
 pub mod cipher;
 pub mod db;
+pub mod diagnostics;
 pub mod discord;
 pub mod http;
 pub mod lastfm;

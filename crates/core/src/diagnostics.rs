@@ -1,13 +1,15 @@
 //! Diagnostics: one rolling record of everything that went wrong, for both halves of the app.
 //!
-//! Every `warn`/`error` the daemon logs (tracing), every RPC that answered an error (the server
+//! Every `warn`/`error` the backend logs (tracing), every RPC that answered an error (the daemon
 //! records it at the one chokepoint all responses pass), every panic (the hook below), and every
-//! failure the *client* saw (the `log_client_error` RPC — including failures the client buffers
-//! locally while the daemon is down) land in one ring buffer and one rotating log file under
-//! `$XDG_DATA_HOME/dev.excentry.ryotune-omni/logs/`. The Settings ▸ Diagnostics page reads them back
-//! through `get_logs`, so "some users can't play anything" becomes a list of lines instead of a
-//! guess. The file survives restarts (that is the point: a crash loop still leaves evidence);
-//! the ring is per-process and always available even if the disk is the thing that is broken.
+//! failure the *client* saw (the `log_client_error` call — including failures the client buffers
+//! locally while the backend is down) land in one ring buffer and one rotating log file under the
+//! host's per-user data directory (`logs/`). The Linux daemon and the Tauri host share this module;
+//! each passes its own source tag and file name. Diagnostics UIs read entries back through
+//! `get_logs`, so "some users can't play anything" becomes a list of lines instead of a guess.
+//! The file survives restarts (that is the point: a crash loop still leaves evidence); the ring
+//! is per-process and always available even if the disk is the thing that is broken. Messages are
+//! redacted before they reach either, so cookies, tokens and signed URLs never land on disk.
 
 use std::collections::VecDeque;
 use std::io::Write;
@@ -28,8 +30,6 @@ use tracing_subscriber::Layer;
 const RING_MAX: usize = 2000;
 /// Rotate the log file at 2 MiB, keeping one previous generation (≈4 MiB worst case).
 const FILE_MAX_BYTES: u64 = 2 * 1024 * 1024;
-const FILE_NAME: &str = "daemon.log";
-const ROTATED_NAME: &str = "daemon.log.1";
 /// Bound one logged message so a pathological error (a giant upstream body) cannot poison the
 /// ring or the file.
 const MESSAGE_MAX_CHARS: usize = 2000;
@@ -69,6 +69,7 @@ impl Entry {
 struct Shared {
     entries: VecDeque<Entry>,
     path: PathBuf,
+    rotated_path: PathBuf,
     bytes_written: u64,
     errors: u64,
     warnings: u64,
@@ -86,9 +87,10 @@ impl Diagnostics {
     /// and seed the ring from the tail of the existing file. A daemon that died (or was
     /// upgraded) leaves its evidence behind: the first `get_logs` after a crash already shows
     /// what the previous process recorded, without the client having to read files.
-    pub fn install(logs_dir: &Path) -> std::sync::Arc<Diagnostics> {
+    pub fn install(logs_dir: &Path, file_name: &str) -> std::sync::Arc<Diagnostics> {
         let _ = std::fs::create_dir_all(logs_dir);
-        let path = logs_dir.join(FILE_NAME);
+        let path = logs_dir.join(file_name);
+        let rotated_path = logs_dir.join(format!("{file_name}.1"));
         let bytes_written = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         let mut entries = VecDeque::new();
         let mut errors = 0u64;
@@ -102,16 +104,23 @@ impl Diagnostics {
             entries.push_back(entry);
         }
         let di = std::sync::Arc::new(Diagnostics {
-            shared: Mutex::new(Shared { entries, path, bytes_written, errors, warnings }),
+            shared: Mutex::new(Shared {
+                entries,
+                path,
+                rotated_path,
+                bytes_written,
+                errors,
+                warnings,
+            }),
         });
         let _ = GLOBAL.set(di.clone());
         di
     }
 
     pub fn record(&self, level: &'static str, source: &'static str, target: &str, message: &str) {
-        let message = truncate(message, MESSAGE_MAX_CHARS);
-        let entry =
-            Entry { ts_ms: now_ms(), level, source, target: truncate(target, 120), message };
+        let message = truncate(&redact(message), MESSAGE_MAX_CHARS);
+        let target = truncate(&redact(target), 120);
+        let entry = Entry { ts_ms: now_ms(), level, source, target, message };
         let mut shared = self.shared.lock();
         match level {
             "error" => shared.errors += 1,
@@ -176,8 +185,7 @@ impl Shared {
         // (replacing any previous .1) and start fresh. A rename failure just keeps appending;
         // losing a rotation is never a reason to lose the line.
         if self.bytes_written >= FILE_MAX_BYTES {
-            let rotated = self.path.with_file_name(ROTATED_NAME);
-            if std::fs::rename(&self.path, &rotated).is_ok() {
+            if std::fs::rename(&self.path, &self.rotated_path).is_ok() {
                 self.bytes_written = 0;
             }
         }
@@ -197,7 +205,15 @@ impl Shared {
 
 /// A tracing layer that feeds warn+ events into the diagnostics ring and file. Installed
 /// alongside the stderr formatter so `journalctl` keeps working unchanged.
-pub struct CaptureLayer;
+pub struct CaptureLayer {
+    source: &'static str,
+}
+
+impl CaptureLayer {
+    pub fn new(source: &'static str) -> Self {
+        Self { source }
+    }
+}
 
 impl<S: Subscriber> Layer<S> for CaptureLayer {
     fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
@@ -208,7 +224,7 @@ impl<S: Subscriber> Layer<S> for CaptureLayer {
         let mut visitor = MessageVisitor::default();
         event.record(&mut visitor);
         let level = if meta.level() == &Level::ERROR { "error" } else { "warn" };
-        record(level, "daemon", meta.target(), &visitor.render());
+        record(level, self.source, meta.target(), &visitor.render());
     }
 }
 
@@ -273,7 +289,14 @@ pub fn logs_path() -> Option<PathBuf> {
 pub fn open_logs_folder() -> Result<(), String> {
     let path = logs_path().ok_or("Logging is not initialised yet.")?;
     let dir = path.parent().ok_or("The log file has no folder.")?;
-    let mut child = std::process::Command::new("xdg-open")
+    let opener = if cfg!(target_os = "windows") {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut child = std::process::Command::new(opener)
         .arg(dir)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -290,7 +313,7 @@ pub fn open_logs_folder() -> Result<(), String> {
 
 /// Route panics into the log before the default hook prints them. A daemon that dies on launch
 /// (the worst support case) leaves the panic line in the file for the next session's UI to show.
-pub fn install_panic_hook() {
+pub fn install_panic_hook(source: &'static str) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let location = info
@@ -303,9 +326,48 @@ pub fn install_panic_hook() {
             .map(|s| s.to_string())
             .or_else(|| info.payload().downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "unknown panic payload".into());
-        record("error", "daemon", &format!("panic at {location}"), &payload);
+        record("error", source, &format!("panic at {location}"), &payload);
         previous(info);
     }));
+}
+
+/// Strip credentials before a line reaches the ring or the file: URL queries and fragments
+/// (signed stream URLs, OAuth callbacks), cookie headers and session cookie values, bearer and
+/// authorization values, secret-looking `key=value` pairs, and email addresses. Over-redaction
+/// is acceptable here; leaking a session into a shared log file is not.
+pub fn redact(input: &str) -> String {
+    use std::sync::LazyLock;
+
+    use regex::Regex;
+
+    static RULES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
+        [
+            (r#"(?i)\b(https?://[^\s?#"'<>]+)[?#][^\s"'<>]*"#, "${1}?<redacted>"),
+            (r"(?i)\b((?:set-)?cookie\s*[:=])[^\r\n]*", "${1} <redacted>"),
+            (r"(?i)\b(authorization\s*[:=]\s*)(?:bearer\s+|basic\s+)?[^\s,;]+", "${1}<redacted>"),
+            (r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]+", "${1}<redacted>"),
+            (
+                r"(?i)\b(SAPISID|APISID|SSID|HSID|SID|SIDCC|LOGIN_INFO|__Secure-[A-Za-z0-9_-]+)=[^;\s]+",
+                "${1}=<redacted>",
+            ),
+            (
+                r#"(?i)\b(access_token|refresh_token|id_token|token|api_?key|api_?secret|client_secret|secret|password|passwd|session_?key|sig|signature)(["']?\s*[=:]\s*["']?)[^\s&,;"']+"#,
+                "${1}${2}<redacted>",
+            ),
+            (r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", "<email>"),
+        ]
+        .into_iter()
+        .map(|(pattern, replacement)| (Regex::new(pattern).expect("valid redaction rule"), replacement))
+        .collect()
+    });
+
+    let mut out = std::borrow::Cow::Borrowed(input);
+    for (rule, replacement) in RULES.iter() {
+        if rule.is_match(&out) {
+            out = std::borrow::Cow::Owned(rule.replace_all(&out, *replacement).into_owned());
+        }
+    }
+    out.into_owned()
 }
 
 fn truncate(input: &str, max: usize) -> String {
@@ -377,6 +439,7 @@ fn parse_line(line: &str) -> Option<Entry> {
     let (source, target) = origin.split_once(' ')?;
     let source = match source {
         "daemon" => "daemon",
+        "host" => "host",
         "client" => "client",
         _ => return None,
     };
@@ -424,6 +487,51 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 mod tests {
     use super::*;
 
+    const TEST_FILE: &str = "test.log";
+
+    #[test]
+    fn redacts_signed_urls_cookies_tokens_and_emails() {
+        let cases = [
+            (
+                "stream failed: https://rr3---sn-x.googlevideo.com/videoplayback?expire=1&sig=AbC123&ip=1.2.3.4",
+                "stream failed: https://rr3---sn-x.googlevideo.com/videoplayback?<redacted>",
+            ),
+            ("Cookie: SAPISID=abc; __Secure-3PSID=def", "Cookie: <redacted>"),
+            ("sent SAPISID=abc123; other=1", "sent SAPISID=<redacted>; other=1"),
+            ("__Secure-1PSIDTS=xyz expired", "__Secure-1PSIDTS=<redacted> expired"),
+            ("Authorization: Bearer eyJhbGciOi.payload.sig", "Authorization: <redacted>"),
+            ("retry with bearer abc.def-ghi", "retry with bearer <redacted>"),
+            ("refresh_token=r1 access_token: a2", "refresh_token=<redacted> access_token: <redacted>"),
+            (r#"{"session_key":"s3cr3t"}"#, r#"{"session_key":"<redacted>"}"#),
+            ("signed in as someone@example.com", "signed in as <email>"),
+            ("Last.fm error code 14: token pending", "Last.fm error code 14: token pending"),
+            ("plain failure, nothing secret", "plain failure, nothing secret"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(redact(input), expected, "input: {input}");
+        }
+    }
+
+    #[test]
+    fn recorded_secrets_never_reach_the_ring_or_the_file() {
+        let dir = temp_dir("redact");
+        let di = Diagnostics::install(&dir.0, TEST_FILE);
+        di.record(
+            "error",
+            "host",
+            "resolve https://x.googlevideo.com/v?sig=SECRETSIG",
+            "Cookie: SAPISID=SECRETCOOKIE; token=SECRETTOKEN",
+        );
+        let text = std::fs::read_to_string(dir.0.join(TEST_FILE)).unwrap();
+        let snap = di.snapshot("all", "host", "", 10).to_string();
+        for secret in ["SECRETSIG", "SECRETCOOKIE", "SECRETTOKEN"] {
+            assert!(!text.contains(secret), "{secret} reached the log file");
+            assert!(!snap.contains(secret), "{secret} reached the ring");
+        }
+        let reread = Diagnostics::install(&dir.0, TEST_FILE).snapshot("all", "host", "", 10);
+        assert_eq!(reread["total"], 1, "host entries round-trip through the file");
+    }
+
     struct Dir(PathBuf);
     impl Drop for Dir {
         fn drop(&mut self) {
@@ -444,7 +552,7 @@ mod tests {
     #[test]
     fn records_filter_and_count_by_level_and_source() {
         let dir = temp_dir("filter");
-        let di = Diagnostics::install(&dir.0);
+        let di = Diagnostics::install(&dir.0, TEST_FILE);
         di.record("error", "daemon", "resolve", "bot-gated stream");
         di.record("warn", "daemon", "spotify", "session dead");
         di.record("info", "daemon", "boot", "started");
@@ -469,12 +577,12 @@ mod tests {
     fn log_lines_round_trip_through_the_tail_reader() {
         let dir = temp_dir("tail");
         {
-            let di = Diagnostics::install(&dir.0);
+            let di = Diagnostics::install(&dir.0, TEST_FILE);
             di.record("error", "daemon", "rpc:play", "bot-gated stream");
             di.record("warn", "client", "daemon", "connection lost");
         }
         // A fresh install over the same file re-seeds the ring (the crash-restart case).
-        let di = Diagnostics::install(&dir.0);
+        let di = Diagnostics::install(&dir.0, TEST_FILE);
         let snap = di.snapshot("all", "all", "", 100);
         assert_eq!(snap["total"], 2, "both previous entries survived the restart");
         assert_eq!(snap["errors"], 1);
@@ -485,11 +593,11 @@ mod tests {
         assert_eq!(snap["entries"][1]["message"], "bot-gated stream");
         // Unparsable lines are skipped rather than poisoning the seed.
         std::fs::write(
-            dir.0.join(FILE_NAME),
+            dir.0.join(TEST_FILE),
             b"garbage line\n2026-09-24T19:12:03.456Z [ERROR] daemon x: hello\n",
         )
         .unwrap();
-        let di = Diagnostics::install(&dir.0);
+        let di = Diagnostics::install(&dir.0, TEST_FILE);
         let snap = di.snapshot("all", "all", "", 100);
         assert_eq!(snap["total"], 1, "unparsable lines are skipped");
         assert_eq!(snap["entries"][0]["ts"], 1_790_277_123_456i64, "timestamp round-trips");
@@ -498,11 +606,11 @@ mod tests {
     #[test]
     fn entries_land_in_the_log_file_and_rotate_once() {
         let dir = temp_dir("file");
-        let di = Diagnostics::install(&dir.0);
+        let di = Diagnostics::install(&dir.0, TEST_FILE);
         for i in 0..20 {
             di.record("error", "daemon", "test", &format!("failure number {i}"));
         }
-        let log = dir.0.join(FILE_NAME);
+        let log = dir.0.join(TEST_FILE);
         let text = std::fs::read_to_string(&log).unwrap();
         assert_eq!(text.lines().count(), 20);
         // Each line leads with the UTC timestamp: `YYYY-MM-DDThh:mm:ss.mmmZ [LEVEL] …`.
@@ -517,7 +625,7 @@ mod tests {
             shared.bytes_written = FILE_MAX_BYTES;
         }
         di.record("error", "daemon", "test", "after rotation");
-        assert!(dir.0.join(ROTATED_NAME).exists());
+        assert!(dir.0.join(format!("{TEST_FILE}.1")).exists());
         let fresh = std::fs::read_to_string(&log).unwrap();
         assert_eq!(fresh.lines().count(), 1);
         assert!(fresh.contains("after rotation"));
@@ -526,7 +634,7 @@ mod tests {
     #[test]
     fn ring_drops_oldest_at_capacity() {
         let dir = temp_dir("ring");
-        let di = Diagnostics::install(&dir.0);
+        let di = Diagnostics::install(&dir.0, TEST_FILE);
         for i in 0..(RING_MAX + 50) {
             di.record("warn", "daemon", "test", &format!("line {i}"));
         }

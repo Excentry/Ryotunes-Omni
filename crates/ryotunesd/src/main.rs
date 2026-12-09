@@ -1,7 +1,7 @@
 mod app;
 mod auth_events;
 mod browser_auth;
-mod diagnostics;
+use ryotunes_core::diagnostics;
 mod download_media;
 mod downloads;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -26,15 +26,15 @@ use tracing_subscriber::util::SubscriberInitExt as _;
 fn main() -> anyhow::Result<()> {
     // Panics and warn+ tracing land in the diagnostics ring + rolling file before anything
     // else can fail, so even a daemon that dies on launch leaves evidence for the next session.
-    diagnostics::install_panic_hook();
+    diagnostics::install_panic_hook("daemon");
     let logs_dir = app::paths().data_dir.join("logs");
-    let _diagnostics = diagnostics::Diagnostics::install(&logs_dir);
+    let _diagnostics = diagnostics::Diagnostics::install(&logs_dir, "daemon.log");
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()),
         )
         .with(tracing_subscriber::fmt::layer())
-        .with(diagnostics::CaptureLayer)
+        .with(diagnostics::CaptureLayer::new("daemon"))
         .init();
 
     let path = ryotunes_protocol::socket_path();
