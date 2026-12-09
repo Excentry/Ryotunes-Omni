@@ -1,0 +1,2 @@
+# Third-party notices ship byte-for-byte as received; never convert line endings.
+src-tauri/licenses/** -text
