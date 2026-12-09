@@ -117,6 +117,12 @@ Registro de evidencia, resultados y hallazgos del port a Windows 11. El [roadmap
 - `.github/workflows/libmpv-installer-test.yml` descarga un artifact elegido por `candidate_run_id`, compila MSI/NSIS aislados, instala y desinstala. Tiene `actions: read` y `contents: read`, pero no publica ni conserva los instaladores como artifacts.
 - Brecha contra W82: el candidato nativo no incluye commit/version de Omni dentro de `candidate.json`; la asociación con commit depende de los metadatos externos de Actions y el artifact expira. El pipeline no produce ni conserva un instalador de aplicación validado con logs y SHA-256 finales. W82 queda parcial hasta contar con artifact no publicador de la app con commit, versión, hashes y logs retenidos según política.
 
+### 2026-12-09 — W74/W33: ACL efectiva de los datos en Windows
+
+- `Get-Acl` sobre `%APPDATA%\dev.excentry.ryotune-omni`, su `ryotunes.sqlite` (cookie de YouTube y sesión de Last.fm), `%LOCALAPPDATA%\dev.excentry.ryotune-omni` (caché) y el log de W44 en el perfil aislado: propietario el usuario; tres entradas heredadas de `%APPDATA%`/`%LOCALAPPDATA%`, todas `FullControl`: el usuario, `SYSTEM` y `Administradores`. No hay acceso para `Users`, `Everyone`, `Authenticated Users` ni otras cuentas. No se leyó el contenido de la base de datos.
+- Equivale a la protección `0700`/`0600` que el código aplica en Unix, donde root también conserva acceso. No se añade endurecimiento explícito: la ACL depende de la herencia del perfil, que Windows crea privada. Si un perfil tuviera una ACL heredada más abierta, la app no lo corregiría.
+- Límites: host de desarrollo, no VM limpia. La base de datos no está cifrada; quien tenga acceso de administrador o una copia del perfil puede leer la cookie. DPAPI sería una mejora opcional, no requerida por los criterios.
+
 ### 2026-12-08 — W44: diagnóstico local compartido
 
 - `crates/ryotunesd/src/diagnostics.rs` pasa a `crates/core/src/diagnostics.rs`; el daemon y el host Tauri usan el mismo ring de 2000 entradas y archivo rotado (2 MiB, una generación). Cada host indica su origen (`daemon` o `host`) y nombre de archivo (`daemon.log` o `ryotune-omni.log`). `open_logs_folder` usa Explorer en Windows, `open` en macOS y `xdg-open` en Linux.
