@@ -248,7 +248,7 @@ Las fases son puertas de avance, no fechas. El equipo estima duración después 
 | --- | --- | --- | --- |
 | ☐ W40 | @Excentry | Playback, cola y recuperación | Play/pause/seek/volume/next/error; no quedan procesos/handles después de Quit |
 | ☑ W41 | @IsaVonxz-type | Recorrido YouTube en interfaz. [Evidencia](CHANGELOG.md#w41--recorrido-de-youtube-music-en-windows). | Login, browse/search, reproducción, errores y restauración visual probados |
-| ☐ W42 | @Excentry | Biblioteca local Windows | Unicode, espacios, directorios borrados y metadata; reescaneo no bloquea UI |
+| ☑ W42 | @Excentry | Biblioteca local Windows. [Evidencia](CHANGELOG.md#2026-12-10--w42-biblioteca-local-en-windows) | Unicode, espacios, directorios borrados y metadata; reescaneo no bloquea UI |
 | ☑ W44 | @Excentry | Diagnóstico/telemetría local. [Evidencia](CHANGELOG.md#2026-12-08--w44-diagnóstico-local-compartido) | Logs rotados y exportables; sin credenciales, cookies ni URL firmadas |
 | ☐ W45 | Ambos | Prueba Alpha en Windows 11 limpio | Instalación y recorrido end-to-end, commit/OS/toolchain y resultados registrados |
 

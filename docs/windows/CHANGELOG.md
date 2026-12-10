@@ -175,6 +175,22 @@ Registro de evidencia, resultados y hallazgos del port a Windows 11. El [roadmap
   - Siguen siendo válidas las comprobaciones de la CSP anterior (carga de imágenes remotas y locales, IPC, estilos en línea).
 - Linux (contenedor `rust:1`, copia escribible del repo porque `build.rs` genera esquemas en `src-tauri`): `cargo check --locked -p ryotunes` pasa con un único aviso previo (`win` sin usar en `main_window.rs:290`); host 29/29, daemon 39 pasan y 1 ignorado. WebKitGTK con el esquema propio no se ejecutó por falta de sesión gráfica.
 
+### 2026-12-10 — W42: biblioteca local en Windows
+
+- Defectos encontrados y corregidos:
+  - `add_local_folder` guardaba la carpeta con `std::fs::canonicalize`, que en Windows devuelve `\\?\C:\…`. La interfaz mostraba esa ruta y una carpeta añadida en forma normal no se detectaba como anidada. Ahora usa `platform::canonicalize`, que deja `C:\…`; el test del selector lo comprueba en Windows y rechaza `C:\`. Las carpetas ya guardadas con el prefijo no se migran (no hay instalaciones Windows publicadas).
+  - El escaneo entraba en `.ryotunes-incomplete`. Si la carpeta de descargas está dentro de la biblioteca, las descargas a medias aparecían como pistas y desaparecían al terminar. `local::walk` salta esa carpeta. Afecta también a Linux.
+- Test nuevo en core: carpeta y archivos con Unicode y espacios, una descarga a medias que no se lista y una carpeta borrada cuyas pistas, álbum y artistas salen en `removed`.
+- Prueba con la app real (build debug, perfil aislado, volumen 0). Biblioteca generada con FFmpeg en `Música prueba`: dos FLAC etiquetados con carátula incrustada en `Café – 東京 Live` (`01 夜に駆ける.flac`, `02 Ünïcödé Sóng.flac`, artista `Artista Ñandú`), un MP3 sin etiquetas en `Carpeta con espacios` (`Ané Brün - Do You Remember.mp3`), un archivo en `.ryotunes-incomplete\job-1` y 3000 MP3 de 1 s en `Bulk`.
+  - Primer escaneo de 3003 archivos: 25,5 s en build debug. Mientras tanto, 416 llamadas IPC `get_playback` cada 50 ms tardaron p95 9 ms y máximo 222 ms, y los fotogramas de la página p95 7 ms y máximo 14 ms: el escaneo no bloquea la interfaz. Reescaneo sin cambios: 0,85 s.
+  - Metadatos: álbum `Café – 東京 Live` → «Artista Ñandú • 2 songs», títulos y duraciones (0:40) desde las etiquetas; el MP3 sin etiquetas toma artista y título del nombre del archivo y la carpeta como álbum. La descarga a medias no aparece.
+  - La carátula extraída (`covers\artista-ñandú--café---東京-live.png`) carga como `<img>` por el protocolo asset (300×300) y la interfaz mostró dos imágenes asset sin error. Un `fetch` a la misma URL lo bloquea `connect-src`, como corresponde a la CSP.
+  - Reproducción por mpv de `01 夜に駆ける.flac`: la posición avanzó 1,9 → 4 → 6 → 8 s.
+  - Al borrar `Carpeta con espacios` y reescanear, la pista, su álbum y su artista salieron en `removed`. Sin avisos en el log.
+  - Después se borraron la biblioteca de prueba, las filas de `local_tracks` y el ajuste `local_folders`.
+- Linux (contenedor `rust:1`): host 29/29, core 270 pasan y 2 ignorados, daemon 39 pasan y 1 ignorado.
+- Límite conocido, igual que en Linux: si una carpeta vigilada deja de estar accesible (por ejemplo, un disco externo desconectado), el escaneo quita sus pistas, y vuelven al reconectar y reescanear. No se probó en una unidad de red ni con rutas de más de 260 caracteres.
+
 ### 2026-12-09 — W32: efectos de audio en Windows
 
 - Tauri registra `get_audio_fx` y `set_audio_fx` con el contrato del daemon: `{speed, semitones, reverb, bass, width}` en el nivel superior. La validación, la cadena de filtros de mpv y el evento `audio-fx` ya estaban en `AppState`. El diálogo de "Advanced" en la barra del reproductor se llama ahora Sound: conserva tempo y tono y añade reverb (0–100 %), bass (−6 a +12 dB) y width (0–100 %) con `<input type="range">` etiquetados. Muestran el valor mientras se arrastra y lo aplican al soltar. Se sincroniza con `audio-fx`, también para tempo y tono, y sus textos están en `fr.json`.
