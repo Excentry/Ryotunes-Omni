@@ -21,6 +21,7 @@ pub mod orchestrator;
 pub mod platform;
 pub mod potoken;
 pub mod radio;
+pub mod secrets;
 pub mod session;
 pub mod soundcloud_bridge;
 pub mod spotify;
