@@ -154,6 +154,27 @@ Registro de evidencia, resultados y hallazgos del port a Windows 11. El [roadmap
 - Condiciones para distribuir: los builds de release usan una clave propia del fork, nunca una heredada de Ryotunes; `lastfm.keys` sigue fuera del repositorio; si se detecta abuso, se rota la clave en Last.fm y se publica un build nuevo. Sin cambios de código.
 - Con esto y la ACL medida, **W74 queda completada**. Quedan como mejoras no bloqueantes de la revisión estática: definir una CSP en lugar de `null` y fijar por SHA las acciones que aún usan tags (`actions/checkout@v7.0.1`, `dtolnay/rust-toolchain@stable` en el job nativo). Las acciones se fijaron después en `security.yml` con los mismos SHA que el resto de workflows (`v7.0.1` apunta a `3d3c42e5…`). La CSP se definió el 2026-12-09 (entrada siguiente).
 
+### 2026-12-09 — W31: credenciales cifradas con DPAPI
+
+- Adaptador de credenciales (`crates/core/src/secrets.rs`): `seal` y `open`. En Windows usa DPAPI en ámbito de usuario (`CryptProtectData` con entropía propia de la app, `CRYPTPROTECT_UI_FORBIDDEN`) mediante FFI a `crypt32`, sin dependencias nuevas (`Cargo.lock` sin cambios). Guarda `dpapi:v1:<base64>`. En Linux y macOS el valor queda igual que antes; la base ya está en un archivo `0600` dentro de una carpeta `0700`.
+- `Db` cifra `session_cookie` (sesión de YouTube) y `lastfm_session_key` al escribir, incluidas las transacciones `set_auth_identity` y `set_pending_auth_selection`, y los descifra en `get_setting`. `Db::open` cifra los valores en texto plano que dejó una versión anterior. `settings_for_keys` nunca devuelve credenciales. Un valor cifrado que no se puede abrir (otra cuenta u otro equipo) se lee como sesión cerrada y deja un aviso sin el secreto. Si DPAPI falla al cifrar, se guarda como antes para no perder el inicio de sesión.
+- Pruebas: core 268 pasan, 2 ignorados, en Windows, con DPAPI real; en Linux (contenedor `rust:1`) core 269 pasan, 2 ignorados, con el valor sin cifrar como se espera. Los tests nuevos comprueban que los valores se recuperan, que en el archivo no aparece el texto plano, que se migran los valores heredados al abrir, que un valor dañado se lee como sesión cerrada y que cerrar sesión deja el valor vacío.
+- Prueba con la app real (perfil aislado): se insertó una `lastfm_session_key` falsa en texto plano en la base, como la dejaría una versión anterior. Tras arrancar, `lastfm_status` devolvió `connected: true` con el usuario de prueba, y en el archivo el valor era `dpapi:v1:…` sin el texto original. Después se borraron las filas de prueba.
+- Límites: DPAPI protege los datos en reposo frente a otras cuentas y frente a copias de la base o de backups en otro equipo. No los protege de procesos de la misma cuenta. Quedan pendientes el adaptador de media de W31 y las credenciales que no están en `settings` (caché de Spotify/librespot y tokens de SoundCloud/TIDAL del daemon).
+
+### 2026-12-09 — W74: CSP activa con harnesses en esquema propio
+
+- Causa del fallo anterior, confirmada en Tauri 2.11.5: `src/manager/webview.rs` (líneas 484–498) inyecta la CSP configurada solo en webviews con URL `data:`. Las respuestas de un esquema URI registrado por la app pasan sin modificar.
+- `src-tauri/src/webview.rs` deja de cargar los harness como `data:` y los sirve con el esquema `ryoharness` (`http://ryoharness.localhost/<label>` en Windows, `ryoharness://localhost/<label>` en Linux/macOS). `serve_harness` solo devuelve documentos que la app registró por etiqueta; cualquier otra ruta da 404. La comprobación de carga pasa de `location.protocol==='data:'` a comprobar la URL del esquema. Las ventanas harness no están en ninguna capability y no tienen IPC.
+- `tauri.conf.json` vuelve a tener la CSP de `5c27996`.
+- Prueba en WebView2 (perfil aislado, `RUST_LOG=info`, volumen 0):
+  - Ventana principal: un `<script>` en línea inyectado no se ejecutó y un `fetch` hacia `ryoharness` desde ella quedó bloqueado por `connect-src`.
+  - Harness `ryotunes-potoken` y `ryotunes-cipher`: sin `<meta>` CSP, `eval` permitido y `runBotGuard` definido en el de PoToken.
+  - Log: "cipher analysis complete sig_available=true n_available=true" y "PoToken minter ready ttl=43200".
+  - Dos reproducciones avanzaron 4,02 s cada 4 s, sin avisos en el log.
+  - Siguen siendo válidas las comprobaciones de la CSP anterior (carga de imágenes remotas y locales, IPC, estilos en línea).
+- Linux (contenedor `rust:1`, copia escribible del repo porque `build.rs` genera esquemas en `src-tauri`): `cargo check --locked -p ryotunes` pasa con un único aviso previo (`win` sin usar en `main_window.rs:290`); host 29/29, daemon 39 pasan y 1 ignorado. WebKitGTK con el esquema propio no se ejecutó por falta de sesión gráfica.
+
 ### 2026-12-09 — W32: efectos de audio en Windows
 
 - Tauri registra `get_audio_fx` y `set_audio_fx` con el contrato del daemon: `{speed, semitones, reverb, bass, width}` en el nivel superior. La validación, la cadena de filtros de mpv y el evento `audio-fx` ya estaban en `AppState`. El diálogo de "Advanced" en la barra del reproductor se llama ahora Sound: conserva tempo y tono y añade reverb (0–100 %), bass (−6 a +12 dB) y width (0–100 %) con `<input type="range">` etiquetados. Muestran el valor mientras se arrastra y lo aplican al soltar. Se sincroniza con `audio-fx`, también para tempo y tono, y sus textos están en `fr.json`.
