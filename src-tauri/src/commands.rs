@@ -113,8 +113,7 @@ fn canonical_music_folder(raw: &str) -> Result<String, String> {
     if raw.is_empty() {
         return Err("Choose a music folder.".into());
     }
-    let path = std::path::Path::new(raw)
-        .canonicalize()
+    let path = ryotunes_core::platform::canonicalize(std::path::Path::new(raw))
         .map_err(|_| "That music folder no longer exists or cannot be accessed.")?;
     if !path.is_dir() {
         return Err("Choose a directory, not a file.".into());
@@ -2090,6 +2089,12 @@ mod tests {
         assert!(canonical_music_folder(temp.to_string_lossy().as_ref()).is_ok());
         #[cfg(unix)]
         assert!(canonical_music_folder("/").is_err());
+        #[cfg(windows)]
+        {
+            let folder = canonical_music_folder(temp.to_string_lossy().as_ref()).unwrap();
+            assert!(!folder.starts_with(r"\\?\"), "stored folders use the ordinary drive form");
+            assert!(canonical_music_folder(r"C:\").is_err());
+        }
     }
 
     #[test]
