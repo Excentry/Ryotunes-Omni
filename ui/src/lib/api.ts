@@ -362,6 +362,18 @@ export const setVolume = (volume: number) => invoke<void>('set_volume', { volume
 /** Tempo (0.25–2.0) + pitch (−12..=12 semitones). Not persisted: resets on restart. */
 export const setPlaybackParams = (speed: number, semitones: number) =>
 	invoke<void>('set_playback_params', { speed, semitones });
+/** Effects on top of tempo/pitch. Ranges: reverb 0-1, bass -6..12 dB, width 0-1. Not persisted. */
+export interface AudioFx {
+	speed: number;
+	semitones: number;
+	reverb: number;
+	bass: number;
+	width: number;
+}
+export const getAudioFx = () => invoke<AudioFx>('get_audio_fx');
+export const setAudioFx = (fx: AudioFx) => invoke<void>('set_audio_fx', { ...fx });
+export const onAudioFx = (cb: (fx: AudioFx) => void): Promise<UnlistenFn> =>
+	listen<AudioFx>('audio-fx', (e) => cb(e.payload));
 export const getQueue = () => invoke<QueueState>('get_queue');
 /** What the event stream already reported, for a webview that started after it did. */
 export interface PlaybackSnapshot {
@@ -711,6 +723,107 @@ export const lastfmConnect = () => invoke<void>('lastfm_connect');
 export const lastfmDisconnect = () => invoke<void>('lastfm_disconnect');
 export const onLastfmState = (cb: (s: LastfmState) => void): Promise<UnlistenFn> =>
 	listen<LastfmState>('lastfm-state', (e) => cb(e.payload));
+
+// --- Downloads --------------------------------------------------------------------------------------
+
+export type DownloadFormat = 'original' | 'mp3' | 'opus';
+export type DownloadStatus = 'queued' | 'downloading' | 'completed' | 'failed' | 'cancelled';
+export interface DownloadSettings {
+	path: string;
+	format: DownloadFormat;
+	workers: number;
+	organizeByArtist: boolean;
+	embedMetadata: boolean;
+}
+export interface DownloadJob {
+	id: string;
+	videoId: string;
+	title: string;
+	artists: string;
+	thumbnail: string;
+	status: DownloadStatus;
+	progress: number;
+	filePath?: string | null;
+	error?: string | null;
+	source: string;
+	collection?: string | null;
+	collectionKind?: string | null;
+	createdAt: number;
+	finishedAt?: number | null;
+	warnings?: string[];
+}
+export interface DownloadsSnapshot {
+	/** Newest first. */
+	jobs: DownloadJob[];
+	activeCount: number;
+	queuedCount: number;
+}
+export interface CollectionResult {
+	added: number;
+	alreadyDownloaded: number;
+	skipped: number;
+	alreadyPaths: string[];
+}
+export interface ToolStatus {
+	path: string | null;
+	version: string | null;
+}
+export interface DownloadTools {
+	ready: boolean;
+	ytDlp: ToolStatus;
+	ffmpeg: ToolStatus;
+}
+export interface CollectionEntry {
+	videoId: string;
+	title: string;
+	artists: string;
+	thumbnail: string;
+	collection?: string;
+	collectionKind?: string;
+}
+export const getDownloadTools = () => invoke<DownloadTools>('get_download_tools');
+export type DownloadTool = 'yt-dlp' | 'ffmpeg';
+/** Installs (or with `update`, updates) the tool through winget on Windows; resolves to a message. */
+export const manageDownloadTool = (tool: DownloadTool, update: boolean) =>
+	invoke<string>('manage_download_tool', { tool, update });
+export const getDownloadSettings = () => invoke<DownloadSettings>('get_download_settings');
+export const setDownloadSettings = (settings: DownloadSettings) =>
+	invoke<DownloadSettings>('set_download_settings', { settings });
+export const getDownloads = () => invoke<DownloadsSnapshot>('get_downloads');
+export const enqueueDownload = (song: { videoId: string; title: string; artists?: string; thumbnail?: string }) =>
+	invoke<DownloadJob>('enqueue_download', song);
+export const enqueueCollection = (entries: CollectionEntry[]) =>
+	invoke<CollectionResult>('enqueue_collection', { entries });
+export const cancelDownload = (id: string) => invoke<void>('cancel_download', { id });
+export const retryDownload = (id: string) => invoke<DownloadJob>('retry_download', { id });
+export const clearDownloadHistory = () => invoke<void>('clear_download_history');
+export const openDownload = (id: string) => invoke<void>('open_download', { id });
+export const openDownloadFolder = () => invoke<void>('open_download_folder');
+export const onDownloadsChanged = (cb: (s: DownloadsSnapshot) => void): Promise<UnlistenFn> =>
+	listen<DownloadsSnapshot>('downloads-changed', (e) => cb(e.payload));
+
+// --- Diagnostics ------------------------------------------------------------------------------------
+
+export interface LogEntry {
+	ts: number;
+	level: 'error' | 'warn' | 'info';
+	source: 'host' | 'daemon' | 'client';
+	target: string;
+	message: string;
+}
+export interface LogSnapshot {
+	entries: LogEntry[];
+	total: number;
+	errors: number;
+	warnings: number;
+	path: string;
+	fileBytes: number;
+}
+export const getLogs = (opts: { level?: 'all' | 'warn' | 'error'; source?: string; query?: string; limit?: number } = {}) =>
+	invoke<LogSnapshot>('get_logs', opts);
+export const logClientError = (message: string, target?: string, level: 'warn' | 'error' = 'error') =>
+	invoke<void>('log_client_error', { message, target, level });
+export const openLogsFolder = () => invoke<void>('open_logs_folder');
 
 // --- Spotify ----------------------------------------------------------------------------------------
 

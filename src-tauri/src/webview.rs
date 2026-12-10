@@ -10,18 +10,18 @@
 //! - **Lifecycle:** create/destroy run on the main thread via `run_on_main_thread` (GTK requires
 //!   it). Callers must invoke `create` from a spawned task, not from `setup()` — the event loop
 //!   isn't pumping yet during setup and the closure would never run.
-//! - **Harness HTML:** loaded as a `data:text/html` URL (CustomProtocol). The app CSP is `null`
-//!   so nothing is injected; BotGuard's dynamic eval runs unhindered (required by BotGuard's dynamic evaluation).
-//!   **Keep it `null`.** Tauri injects the configured CSP as a `<meta>` tag into any `data:` URL
-//!   webview (`tauri::manager::webview`, `prepare_webview`). A `data:` document has an opaque
-//!   origin, so a policy as ordinary as `default-src 'self'` blocks every inline script here and
-//!   the harness loads with none of its functions defined — the page still reports "loaded" and
-//!   the eval probe still round-trips, so it fails as `Can't find variable: runBotGuard` at mint
-//!   time, not at build time. Hardening the main window costs the extraction stack; if it's ever
-//!   worth it, serve the harness from a custom URI scheme (which Tauri does not rewrite) first.
+//! - **Harness HTML:** served by the app's own `ryoharness` URI scheme ([`serve_harness`]), not as
+//!   a `data:` URL. Tauri injects the configured CSP as a `<meta>` tag into `data:` webviews
+//!   (`tauri::manager::webview`, `prepare_webview`), and the main window's CSP would block every
+//!   inline script in the harness: the page still "loads" and the probe still round-trips, but
+//!   mint fails with `runBotGuard is not defined`. Custom-scheme responses are passed through
+//!   untouched, so the main window keeps its CSP while BotGuard's dynamic evaluation runs here.
+//!   Harness windows are in no capability, so they have no IPC access.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -41,6 +41,41 @@ pub enum Error {
     BadWebview(String),
     #[error("build failed: {0}")]
     Build(String),
+}
+
+/// URI scheme that serves harness documents. Registered on the builder in `lib.rs`.
+pub const HARNESS_SCHEME: &str = "ryoharness";
+
+fn harnesses() -> &'static StdMutex<HashMap<String, String>> {
+    static HARNESSES: OnceLock<StdMutex<HashMap<String, String>>> = OnceLock::new();
+    HARNESSES.get_or_init(Default::default)
+}
+
+/// Where a harness labelled `label` is served. Windows and Android expose custom schemes as
+/// `http://<scheme>.localhost`; macOS and Linux keep `<scheme>://localhost`.
+fn harness_url(label: &str) -> String {
+    let label = urlencoding::encode(label);
+    if cfg!(any(windows, target_os = "android")) {
+        format!("http://{HARNESS_SCHEME}.localhost/{label}")
+    } else {
+        format!("{HARNESS_SCHEME}://localhost/{label}")
+    }
+}
+
+/// Protocol handler for [`HARNESS_SCHEME`]: `/<label>` answers with that harness's HTML, anything
+/// else is 404. Only documents the app registered itself are ever served.
+pub fn serve_harness(request: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    let label = request.uri().path().trim_start_matches('/');
+    let label = urlencoding::decode(label).map(|label| label.into_owned()).unwrap_or_default();
+    let html = harnesses().lock().unwrap().get(&label).cloned();
+    let response = tauri::http::Response::builder().header("Cache-Control", "no-store");
+    match html {
+        Some(html) => response
+            .header(tauri::http::header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .body(html.into_bytes()),
+        None => response.status(tauri::http::StatusCode::NOT_FOUND).body(Vec::new()),
+    }
+    .expect("static response parts are valid")
 }
 
 /// A handle to one hidden webview, identified by its Tauri window label.
@@ -70,8 +105,9 @@ impl Bridge {
              window.addEventListener('error',function(e){{window.__jserr=String((e&&e.message)||e);}});\
              window.onunhandledrejection=function(e){{window.__jserr=String((e.reason&&e.reason.message)||e.reason);}};\n{init_script}"
         );
-        let data_url = format!("data:text/html,{}", urlencoding::encode(harness_html));
-        let url = tauri::Url::parse(&data_url).map_err(|e| Error::Build(e.to_string()))?;
+        harnesses().lock().unwrap().insert(label.to_string(), harness_html.to_string());
+        let url =
+            tauri::Url::parse(&harness_url(label)).map_err(|e| Error::Build(e.to_string()))?;
 
         // Page-load signal from the runtime (`on_page_load` → Finished). It's the fast path on
         // WebKitGTK; on WebView2 it is unreliable for the initial `data:` harness (loaded as
@@ -122,18 +158,15 @@ impl Bridge {
         }
 
         // Real readiness gate: poll until JS confirms our harness document is actually loaded.
-        // `location.protocol==='data:'` is true only once the `data:` harness is live — it stays
-        // false on the `about:blank` a fresh WebView2 sits on, so (unlike a plain `1+1`, which would
-        // pass on `about:blank` too) this proves BOTH the JS↔Rust round-trip works AND the right
-        // document loaded. WebView2 misses the load *event*, not the load itself; on WebKitGTK the
-        // same data URL is loaded via `load_uri`, so the check holds there too (no Linux regression).
-        // Short per-attempt timeout so an eval whose callback is dropped pre-load (WebKitGTK quirk)
-        // retries instead of stalling. On timeout the window exists but is unusable — destroy it.
+        // The URL names the harness scheme only once that document is live — not on the
+        // `about:blank` a fresh WebView2 sits on — so (unlike a plain `1+1`) this proves BOTH the
+        // JS↔Rust round-trip works AND the right document loaded. WebView2 misses the load *event*,
+        // not the load itself. Short per-attempt timeout so an eval whose callback is dropped
+        // pre-load (WebKitGTK quirk) retries instead of stalling. On timeout, destroy the window.
         let deadline = Instant::now() + Duration::from_secs(12);
+        let probe_js = format!("location.href.indexOf({:?})>=0", HARNESS_SCHEME);
         loop {
-            let probe = bridge
-                .eval_json("location.protocol==='data:'".into(), Duration::from_millis(800))
-                .await;
+            let probe = bridge.eval_json(probe_js.clone(), Duration::from_millis(800)).await;
             if matches!(probe, Ok(Value::Bool(true))) {
                 tracing::info!(label, "webview bridge OK — harness loaded, eval round-trips");
                 return Ok(bridge);

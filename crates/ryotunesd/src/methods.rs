@@ -33,7 +33,7 @@ use crate::server::{Connection, Dispatch};
 pub struct Methods {
     pub state: Arc<AppState>,
     pub quit: tokio::sync::mpsc::UnboundedSender<()>,
-    pub downloads: Arc<crate::downloads::Downloads>,
+    pub downloads: Arc<ryotunes_core::downloads::Downloads>,
 }
 
 fn arg<T: DeserializeOwned>(params: &Value, key: &str) -> Result<T, ErrorBody> {
@@ -1013,6 +1013,13 @@ impl Dispatch for Methods {
             "lastfm_status" => ok(ryotunes_core::lastfm::status(st)),
 
             // --- downloads -------------------------------------------------------------------
+            "get_download_tools" => ok(ryotunes_core::downloads::Downloads::tools().await),
+            "manage_download_tool" => ok(ryotunes_core::downloads::manage_tool(
+                arg(&params, "tool")?,
+                arg::<Option<bool>>(&params, "update")?.unwrap_or(false),
+            )
+            .await
+            .map_err(err)?),
             "get_download_settings" => ok(self.downloads.settings()),
             "set_download_settings" => {
                 ok(self.downloads.set_settings(arg(&params, "settings")?).map_err(err)?)
@@ -1026,7 +1033,8 @@ impl Dispatch for Methods {
                 ok(self.downloads.enqueue(video_id, title, artists, thumbnail).map_err(err)?)
             }
             "enqueue_collection" => {
-                let entries = arg::<Vec<crate::downloads::CollectionEntry>>(&params, "entries")?;
+                let entries =
+                    arg::<Vec<ryotunes_core::downloads::CollectionEntry>>(&params, "entries")?;
                 ok(self.downloads.enqueue_collection(entries).map_err(err)?)
             }
             "cancel_download" => {
@@ -2401,7 +2409,7 @@ mod tests {
         let me = include_str!("methods.rs");
         for name in list
             .split(',')
-            .map(|s| s.trim().trim_start_matches("commands::"))
+            .map(|s| s.trim().rsplit("::").next().unwrap_or_default())
             .filter(|s| !s.is_empty() && !s.starts_with("generate_handler"))
         {
             assert!(me.contains(&format!("\"{name}\"")), "no socket method for command {name}");

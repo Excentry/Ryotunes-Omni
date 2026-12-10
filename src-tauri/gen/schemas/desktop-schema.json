@@ -201,6 +201,12 @@
           "markdownDescription": "Enables the add_to_queue command without any pre-configured scope."
         },
         {
+          "description": "Enables the cancel_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cancel-download",
+          "markdownDescription": "Enables the cancel_download command without any pre-configured scope."
+        },
+        {
           "description": "Enables the check_for_updates command without any pre-configured scope.",
           "type": "string",
           "const": "allow-check-for-updates",
@@ -211,6 +217,12 @@
           "type": "string",
           "const": "allow-clear-caches",
           "markdownDescription": "Enables the clear_caches command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the clear_download_history command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-clear-download-history",
+          "markdownDescription": "Enables the clear_download_history command without any pre-configured scope."
         },
         {
           "description": "Enables the clear_queued command without any pre-configured scope.",
@@ -249,6 +261,18 @@
           "markdownDescription": "Enables the edit_playlist_details command without any pre-configured scope."
         },
         {
+          "description": "Enables the enqueue_collection command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-enqueue-collection",
+          "markdownDescription": "Enables the enqueue_collection command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the enqueue_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-enqueue-download",
+          "markdownDescription": "Enables the enqueue_download command without any pre-configured scope."
+        },
+        {
           "description": "Enables the export_playlist_file command without any pre-configured scope.",
           "type": "string",
           "const": "allow-export-playlist-file",
@@ -285,10 +309,34 @@
           "markdownDescription": "Enables the get_artist command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_audio_fx command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-audio-fx",
+          "markdownDescription": "Enables the get_audio_fx command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_browse_grid command without any pre-configured scope.",
           "type": "string",
           "const": "allow-get-browse-grid",
           "markdownDescription": "Enables the get_browse_grid command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_download_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-download-settings",
+          "markdownDescription": "Enables the get_download_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_download_tools command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-download-tools",
+          "markdownDescription": "Enables the get_download_tools command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_downloads command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-downloads",
+          "markdownDescription": "Enables the get_downloads command without any pre-configured scope."
         },
         {
           "description": "Enables the get_home command without any pre-configured scope.",
@@ -327,6 +375,12 @@
           "markdownDescription": "Enables the get_local_library command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_logs command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-logs",
+          "markdownDescription": "Enables the get_logs command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_lyrics command without any pre-configured scope.",
           "type": "string",
           "const": "allow-get-lyrics",
@@ -355,6 +409,12 @@
           "type": "string",
           "const": "allow-get-playlist-more",
           "markdownDescription": "Enables the get_playlist_more command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_provider command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-provider",
+          "markdownDescription": "Enables the get_provider command without any pre-configured scope."
         },
         {
           "description": "Enables the get_queue command without any pre-configured scope.",
@@ -409,6 +469,12 @@
           "type": "string",
           "const": "allow-listening-stats",
           "markdownDescription": "Enables the listening_stats command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the log_client_error command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-log-client-error",
+          "markdownDescription": "Enables the log_client_error command without any pre-configured scope."
         },
         {
           "description": "Enables the login_webview command without any pre-configured scope.",
@@ -495,6 +561,12 @@
           "markdownDescription": "Enables the lt_transfer_host command without any pre-configured scope."
         },
         {
+          "description": "Enables the manage_download_tool command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-manage-download-tool",
+          "markdownDescription": "Enables the manage_download_tool command without any pre-configured scope."
+        },
+        {
           "description": "Enables the move_in_queue command without any pre-configured scope.",
           "type": "string",
           "const": "allow-move-in-queue",
@@ -507,10 +579,28 @@
           "markdownDescription": "Enables the next_track command without any pre-configured scope."
         },
         {
+          "description": "Enables the open_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-download",
+          "markdownDescription": "Enables the open_download command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_download_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-download-folder",
+          "markdownDescription": "Enables the open_download_folder command without any pre-configured scope."
+        },
+        {
           "description": "Enables the open_external command without any pre-configured scope.",
           "type": "string",
           "const": "allow-open-external",
           "markdownDescription": "Enables the open_external command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_logs_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-logs-folder",
+          "markdownDescription": "Enables the open_logs_folder command without any pre-configured scope."
         },
         {
           "description": "Enables the open_mini command without any pre-configured scope.",
@@ -603,6 +693,12 @@
           "markdownDescription": "Enables the remove_local_folder command without any pre-configured scope."
         },
         {
+          "description": "Enables the retry_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-retry-download",
+          "markdownDescription": "Enables the retry_download command without any pre-configured scope."
+        },
+        {
           "description": "Enables the ryoku_theme_tokens command without any pre-configured scope.",
           "type": "string",
           "const": "allow-ryoku-theme-tokens",
@@ -669,6 +765,18 @@
           "markdownDescription": "Enables the set_album_saved command without any pre-configured scope."
         },
         {
+          "description": "Enables the set_audio_fx command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-audio-fx",
+          "markdownDescription": "Enables the set_audio_fx command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_download_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-download-settings",
+          "markdownDescription": "Enables the set_download_settings command without any pre-configured scope."
+        },
+        {
           "description": "Enables the set_personal command without any pre-configured scope.",
           "type": "string",
           "const": "allow-set-personal",
@@ -691,6 +799,12 @@
           "type": "string",
           "const": "allow-set-playlist-sort",
           "markdownDescription": "Enables the set_playlist_sort command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_provider command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-provider",
+          "markdownDescription": "Enables the set_provider command without any pre-configured scope."
         },
         {
           "description": "Enables the set_repeat command without any pre-configured scope.",
@@ -721,6 +835,30 @@
           "type": "string",
           "const": "allow-sign-out",
           "markdownDescription": "Enables the sign_out command without any pre-configured scope."
+        },
+        {
+          "description": "Allows the main surface to sign in to Spotify and choose the browsing catalogue.",
+          "type": "string",
+          "const": "allow-spotify",
+          "markdownDescription": "Allows the main surface to sign in to Spotify and choose the browsing catalogue."
+        },
+        {
+          "description": "Enables the spotify_sign_in command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-spotify-sign-in",
+          "markdownDescription": "Enables the spotify_sign_in command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the spotify_sign_out command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-spotify-sign-out",
+          "markdownDescription": "Enables the spotify_sign_out command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the spotify_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-spotify-status",
+          "markdownDescription": "Enables the spotify_status command without any pre-configured scope."
         },
         {
           "description": "Enables the start_radio command without any pre-configured scope.",
@@ -789,6 +927,12 @@
           "markdownDescription": "Denies the add_to_queue command without any pre-configured scope."
         },
         {
+          "description": "Denies the cancel_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cancel-download",
+          "markdownDescription": "Denies the cancel_download command without any pre-configured scope."
+        },
+        {
           "description": "Denies the check_for_updates command without any pre-configured scope.",
           "type": "string",
           "const": "deny-check-for-updates",
@@ -799,6 +943,12 @@
           "type": "string",
           "const": "deny-clear-caches",
           "markdownDescription": "Denies the clear_caches command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the clear_download_history command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-clear-download-history",
+          "markdownDescription": "Denies the clear_download_history command without any pre-configured scope."
         },
         {
           "description": "Denies the clear_queued command without any pre-configured scope.",
@@ -837,6 +987,18 @@
           "markdownDescription": "Denies the edit_playlist_details command without any pre-configured scope."
         },
         {
+          "description": "Denies the enqueue_collection command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-enqueue-collection",
+          "markdownDescription": "Denies the enqueue_collection command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the enqueue_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-enqueue-download",
+          "markdownDescription": "Denies the enqueue_download command without any pre-configured scope."
+        },
+        {
           "description": "Denies the export_playlist_file command without any pre-configured scope.",
           "type": "string",
           "const": "deny-export-playlist-file",
@@ -873,10 +1035,34 @@
           "markdownDescription": "Denies the get_artist command without any pre-configured scope."
         },
         {
+          "description": "Denies the get_audio_fx command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-audio-fx",
+          "markdownDescription": "Denies the get_audio_fx command without any pre-configured scope."
+        },
+        {
           "description": "Denies the get_browse_grid command without any pre-configured scope.",
           "type": "string",
           "const": "deny-get-browse-grid",
           "markdownDescription": "Denies the get_browse_grid command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_download_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-download-settings",
+          "markdownDescription": "Denies the get_download_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_download_tools command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-download-tools",
+          "markdownDescription": "Denies the get_download_tools command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_downloads command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-downloads",
+          "markdownDescription": "Denies the get_downloads command without any pre-configured scope."
         },
         {
           "description": "Denies the get_home command without any pre-configured scope.",
@@ -915,6 +1101,12 @@
           "markdownDescription": "Denies the get_local_library command without any pre-configured scope."
         },
         {
+          "description": "Denies the get_logs command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-logs",
+          "markdownDescription": "Denies the get_logs command without any pre-configured scope."
+        },
+        {
           "description": "Denies the get_lyrics command without any pre-configured scope.",
           "type": "string",
           "const": "deny-get-lyrics",
@@ -943,6 +1135,12 @@
           "type": "string",
           "const": "deny-get-playlist-more",
           "markdownDescription": "Denies the get_playlist_more command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_provider command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-provider",
+          "markdownDescription": "Denies the get_provider command without any pre-configured scope."
         },
         {
           "description": "Denies the get_queue command without any pre-configured scope.",
@@ -997,6 +1195,12 @@
           "type": "string",
           "const": "deny-listening-stats",
           "markdownDescription": "Denies the listening_stats command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the log_client_error command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-log-client-error",
+          "markdownDescription": "Denies the log_client_error command without any pre-configured scope."
         },
         {
           "description": "Denies the login_webview command without any pre-configured scope.",
@@ -1083,6 +1287,12 @@
           "markdownDescription": "Denies the lt_transfer_host command without any pre-configured scope."
         },
         {
+          "description": "Denies the manage_download_tool command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-manage-download-tool",
+          "markdownDescription": "Denies the manage_download_tool command without any pre-configured scope."
+        },
+        {
           "description": "Denies the move_in_queue command without any pre-configured scope.",
           "type": "string",
           "const": "deny-move-in-queue",
@@ -1095,10 +1305,28 @@
           "markdownDescription": "Denies the next_track command without any pre-configured scope."
         },
         {
+          "description": "Denies the open_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-download",
+          "markdownDescription": "Denies the open_download command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_download_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-download-folder",
+          "markdownDescription": "Denies the open_download_folder command without any pre-configured scope."
+        },
+        {
           "description": "Denies the open_external command without any pre-configured scope.",
           "type": "string",
           "const": "deny-open-external",
           "markdownDescription": "Denies the open_external command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_logs_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-logs-folder",
+          "markdownDescription": "Denies the open_logs_folder command without any pre-configured scope."
         },
         {
           "description": "Denies the open_mini command without any pre-configured scope.",
@@ -1191,6 +1419,12 @@
           "markdownDescription": "Denies the remove_local_folder command without any pre-configured scope."
         },
         {
+          "description": "Denies the retry_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-retry-download",
+          "markdownDescription": "Denies the retry_download command without any pre-configured scope."
+        },
+        {
           "description": "Denies the ryoku_theme_tokens command without any pre-configured scope.",
           "type": "string",
           "const": "deny-ryoku-theme-tokens",
@@ -1257,6 +1491,18 @@
           "markdownDescription": "Denies the set_album_saved command without any pre-configured scope."
         },
         {
+          "description": "Denies the set_audio_fx command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-audio-fx",
+          "markdownDescription": "Denies the set_audio_fx command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_download_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-download-settings",
+          "markdownDescription": "Denies the set_download_settings command without any pre-configured scope."
+        },
+        {
           "description": "Denies the set_personal command without any pre-configured scope.",
           "type": "string",
           "const": "deny-set-personal",
@@ -1279,6 +1525,12 @@
           "type": "string",
           "const": "deny-set-playlist-sort",
           "markdownDescription": "Denies the set_playlist_sort command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_provider command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-provider",
+          "markdownDescription": "Denies the set_provider command without any pre-configured scope."
         },
         {
           "description": "Denies the set_repeat command without any pre-configured scope.",
@@ -1309,6 +1561,24 @@
           "type": "string",
           "const": "deny-sign-out",
           "markdownDescription": "Denies the sign_out command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the spotify_sign_in command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-spotify-sign-in",
+          "markdownDescription": "Denies the spotify_sign_in command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the spotify_sign_out command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-spotify-sign-out",
+          "markdownDescription": "Denies the spotify_sign_out command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the spotify_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-spotify-status",
+          "markdownDescription": "Denies the spotify_status command without any pre-configured scope."
         },
         {
           "description": "Denies the start_radio command without any pre-configured scope.",

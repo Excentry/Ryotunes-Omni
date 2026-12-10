@@ -1,4 +1,4 @@
-//! Bounded, daemon-owned downloads. Slots live until child processes are reaped, settings are
+//! Bounded, backend-owned downloads. Slots live until child processes are reaped, settings are
 //! frozen when a job is queued, and files are atomically published without replacing existing files.
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
@@ -8,11 +8,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::db::now_secs;
+use crate::host::EventSink;
+use crate::media_ref::MediaRef;
+use crate::platform::{self, ProcessTree};
+use crate::state::AppState;
 use parking_lot::Mutex;
-use ryotunes_core::db::now_secs;
-use ryotunes_core::host::EventSink;
-use ryotunes_core::media_ref::MediaRef;
-use ryotunes_core::state::AppState;
 use ryotunes_soundcloud::SoundCloud;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -20,7 +21,9 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::sync::Notify;
 
-use crate::lifecycle::Lifecycle;
+/// Told whether downloads are queued or running, so a host can stay alive while work is pending
+/// (the Linux daemon's idle exit) and release it once the queue drains.
+pub type BusyObserver = Arc<dyn Fn(bool) + Send + Sync>;
 
 const STATE_FILE: &str = "downloads.json";
 const MAX_ACTIVE_QUEUED: usize = 200;
@@ -29,7 +32,7 @@ const EVENT_THROTTLE: Duration = Duration::from_millis(400);
 const STDERR_TAIL_BYTES: usize = 8192;
 const MAX_ERROR_LEN: usize = 600;
 const MAX_COMPONENT_BYTES: usize = 120;
-const STAGING_DIR: &str = ".ryotunes-incomplete";
+pub(crate) const STAGING_DIR: &str = ".ryotunes-incomplete";
 const INTERRUPTED_MSG: &str =
     "Download interrupted when Ryotunes Omni stopped. Retry to download it again.";
 const JOB_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -74,7 +77,7 @@ pub struct DownloadSettings {
 }
 
 impl DownloadSettings {
-    /// First-run defaults: the XDG Music dir's `Ryotunes Omni/`, original format, one worker, organized
+    /// First-run defaults: the platform Music dir's `Ryotunes Omni/`, original format, one worker, organized
     /// by artist with metadata embedded. Does not touch the filesystem — the folder is created on
     /// the first `set_download_settings` or the first download.
     fn defaults() -> Self {
@@ -172,6 +175,141 @@ fn classify(video_id: &str) -> Result<Source, String> {
 /// refused rather than handed to yt-dlp as an ambiguous URL/search.
 fn is_youtube_id(id: &str) -> bool {
     id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+// --- external tools ----------------------------------------------------------------------------
+
+/// One external tool as the client renders it. `version` is `None` when the tool is missing or
+/// did not answer its version flag within a few seconds.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolStatus {
+    pub path: Option<String>,
+    pub version: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadTools {
+    pub ready: bool,
+    pub yt_dlp: ToolStatus,
+    pub ffmpeg: ToolStatus,
+}
+
+/// A download helper the app can install or update through winget on Windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Tool {
+    YtDlp,
+    Ffmpeg,
+}
+
+impl Tool {
+    /// winget package ids, checked against the winget source on 2026-12-09.
+    fn winget_id(self) -> &'static str {
+        match self {
+            Tool::YtDlp => "yt-dlp.yt-dlp",
+            Tool::Ffmpeg => "Gyan.FFmpeg",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Tool::YtDlp => "yt-dlp",
+            Tool::Ffmpeg => "FFmpeg",
+        }
+    }
+}
+
+/// winget results that are not failures for this purpose.
+const WINGET_UPDATE_NOT_APPLICABLE: i32 = 0x8A15_002Bu32 as i32;
+const WINGET_ALREADY_INSTALLED: i32 = 0x8A15_0061u32 as i32;
+const WINGET_NO_PACKAGE_FOUND: i32 = 0x8A15_0014u32 as i32;
+const WINGET_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// Install (`update = false`) or update a helper with winget, without a console window. The app
+/// never redistributes these tools: winget fetches them from their publishers, and they stay
+/// current through the same channel. Returns a short message for the UI. Other platforms keep the
+/// tools current through the system package manager, which already lists them as dependencies.
+pub async fn manage_tool(tool: Tool, update: bool) -> Result<String, String> {
+    if !cfg!(windows) {
+        return Err(format!(
+            "Install or update {} with your system package manager.",
+            tool.label()
+        ));
+    }
+    let winget = platform::find_executable("winget").ok_or_else(|| {
+        format!(
+            "winget is not available on this computer. Install {} manually, then check again.",
+            tool.label()
+        )
+    })?;
+    let mut command = Command::new(winget);
+    command
+        .arg(if update { "upgrade" } else { "install" })
+        .args(["--id", tool.winget_id(), "--exact", "--silent"])
+        .args(["--accept-package-agreements", "--accept-source-agreements"])
+        .arg("--disable-interactivity")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    platform::background_command(&mut command);
+    let output = tokio::time::timeout(WINGET_TIMEOUT, command.output())
+        .await
+        .map_err(|_| format!("winget did not finish installing {} in time.", tool.label()))?
+        .map_err(|error| format!("Could not start winget: {error}"))?;
+    let code = output.status.code().unwrap_or(-1);
+    match (code, update) {
+        (0, false) => Ok(format!("{} installed.", tool.label())),
+        (0, true) => Ok(format!("{} updated.", tool.label())),
+        (WINGET_ALREADY_INSTALLED, _) => Ok(format!("{} is already installed.", tool.label())),
+        (WINGET_UPDATE_NOT_APPLICABLE, _) => Ok(format!("{} is already up to date.", tool.label())),
+        (WINGET_NO_PACKAGE_FOUND, true) => Err(format!(
+            "{} was not installed with winget. Update it with the tool you installed it with.",
+            tool.label()
+        )),
+        _ => {
+            let detail = String::from_utf8_lossy(&output.stdout);
+            let last = detail.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or("");
+            Err(format!(
+                "winget could not {} {} (code {code:#x}). {}",
+                if update { "update" } else { "install" },
+                tool.label(),
+                truncate_chars(last, 200)
+            ))
+        }
+    }
+}
+
+/// The version a tool prints, without its banner: `ffmpeg version 9.0.2-… Copyright …` becomes
+/// `9.0.2-…`; yt-dlp already prints only the version.
+fn version_label(name: &str, line: &str) -> String {
+    let line = line.trim();
+    let version = line
+        .strip_prefix(name)
+        .and_then(|rest| rest.trim_start().strip_prefix("version"))
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or(line);
+    truncate_chars(version, 120)
+}
+
+async fn tool_status(name: &str, version_flag: &str) -> ToolStatus {
+    let Some(path) = platform::find_executable(name) else {
+        return ToolStatus { path: None, version: None };
+    };
+    let mut command = Command::new(&path);
+    command.arg(version_flag).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    platform::background_command(&mut command);
+    let output = tokio::time::timeout(Duration::from_secs(10), command.output()).await;
+    let version = match output {
+        Ok(Ok(output)) if output.status.success() => String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .next()
+            .map(|line| version_label(name, line)),
+        _ => None,
+    }
+    .filter(|line| !line.is_empty());
+    ToolStatus { path: Some(path.to_string_lossy().into_owned()), version }
 }
 
 // --- collection downloads + smart dedup ------------------------------------------------------
@@ -306,7 +444,7 @@ struct State {
 struct Inner {
     sink: Arc<dyn EventSink>,
     soundcloud: Arc<SoundCloud>,
-    lifecycle: Arc<Lifecycle>,
+    busy: BusyObserver,
     /// Shared app state, so a finished download can reuse the core lyrics provider/cache and HTTP
     /// client to fetch artwork and lyrics. `None` in unit tests, which never run enrichment.
     app: Option<Arc<AppState>>,
@@ -326,7 +464,7 @@ impl Downloads {
         sink: Arc<dyn EventSink>,
         soundcloud: Arc<SoundCloud>,
         data_dir: PathBuf,
-        lifecycle: Arc<Lifecycle>,
+        busy: BusyObserver,
         app: Option<Arc<AppState>>,
     ) -> anyhow::Result<Arc<Self>> {
         let (settings, mut jobs) = load(&data_dir)?;
@@ -335,7 +473,7 @@ impl Downloads {
         let inner = Arc::new(Inner {
             sink,
             soundcloud,
-            lifecycle,
+            busy,
             app,
             data_dir,
             state: Mutex::new(State { settings, jobs, running: HashMap::new(), stopping: false }),
@@ -650,6 +788,18 @@ impl Downloads {
         open_path(Path::new(&path))
     }
 
+    /// Whether yt-dlp and FFmpeg can be found, where, and which version each reports. Downloads
+    /// need both: yt-dlp fetches the audio and calls FFmpeg to extract, convert and tag it.
+    pub async fn tools() -> DownloadTools {
+        let (yt_dlp, ffmpeg) =
+            tokio::join!(tool_status("yt-dlp", "--version"), tool_status("ffmpeg", "-version"));
+        DownloadTools {
+            ready: yt_dlp.version.is_some() && ffmpeg.version.is_some(),
+            yt_dlp,
+            ffmpeg,
+        }
+    }
+
     pub async fn shutdown(&self) {
         {
             let mut state = self.inner.state.lock();
@@ -752,7 +902,7 @@ impl Inner {
             }
             // Lifecycle reconciliation stays under the same lock as queue mutations. A stale
             // "idle" notification cannot race a newer enqueue and stop the daemon prematurely.
-            self.lifecycle.downloads_busy_changed(
+            (self.busy)(
                 !state.running.is_empty() || state.jobs.iter().any(|job| job.status.is_active()),
             );
         }
@@ -877,7 +1027,7 @@ impl Inner {
                 }
             })?
         };
-        let mut group = ProcessGroup(child.id().map(|pid| pid as i32));
+        let mut group = ProcessTree::new(child.id());
         let stdout = child.stdout.take().expect("piped stdout");
         let stderr = child.stderr.take().expect("piped stderr");
         let streams = async {
@@ -896,7 +1046,7 @@ impl Inner {
         };
         match result {
             Ok((status, tail)) => {
-                group.0 = None;
+                group.release();
                 match status {
                     Ok(status) if status.success() => Ok(()),
                     Ok(status) => Err(error_message(&tail, status.code())),
@@ -995,12 +1145,7 @@ impl Inner {
         std::fs::create_dir_all(&self.data_dir)?;
         let temporary = self.data_dir.join("downloads.json.tmp");
         let result = (|| {
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&temporary)?;
+            let mut file = platform::create_private_file(&temporary)?;
             serde_json::to_writer(
                 &mut file,
                 &PersistedRef { settings: &state.settings, jobs: &state.jobs },
@@ -1008,7 +1153,7 @@ impl Inner {
             file.flush()?;
             file.sync_all()?;
             std::fs::rename(&temporary, self.data_dir.join(STATE_FILE))?;
-            std::fs::File::open(&self.data_dir)?.sync_all()
+            platform::sync_dir(&self.data_dir)
         })();
         let _ = std::fs::remove_file(&temporary);
         result
@@ -1047,23 +1192,6 @@ impl Drop for WorkerSlot {
     }
 }
 
-struct ProcessGroup(Option<i32>);
-impl ProcessGroup {
-    fn kill(&mut self) {
-        if let Some(pid) = self.0.take() {
-            // Safe: this process group was created for our own live child, never a supplied pid.
-            unsafe {
-                libc::kill(-pid, libc::SIGKILL);
-            }
-        }
-    }
-}
-impl Drop for ProcessGroup {
-    fn drop(&mut self) {
-        self.kill();
-    }
-}
-
 fn apply_result(job: &mut DownloadJob, result: Result<String, String>) {
     job.finished_at = Some(now_secs());
     match result {
@@ -1084,7 +1212,11 @@ fn apply_result(job: &mut DownloadJob, result: Result<String, String>) {
 
 fn build_command(target: &str, staging: &Path, settings: &DownloadSettings) -> Command {
     let template = format!("{}/audio.%(ext)s", staging.to_string_lossy().replace('%', "%%"));
-    let mut command = Command::new("yt-dlp");
+    let mut command =
+        Command::new(platform::find_executable("yt-dlp").unwrap_or_else(|| "yt-dlp".into()));
+    if let Some(ffmpeg) = platform::find_executable("ffmpeg") {
+        command.arg("--ffmpeg-location").arg(ffmpeg);
+    }
     command
         .args([
             "--ignore-config",
@@ -1133,14 +1265,7 @@ fn build_command(target: &str, staging: &Path, settings: &DownloadSettings) -> C
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    command.process_group(0).kill_on_drop(true);
-    // Only async-signal-safe operations execute between fork and exec.
-    unsafe {
-        command.pre_exec(|| {
-            libc::nice(10);
-            Ok(())
-        });
-    }
+    platform::background_command(&mut command);
     command
 }
 
@@ -1179,10 +1304,9 @@ async fn read_stream<R: AsyncRead + Unpin>(
 }
 
 fn create_staging(folder: &str, id: &str) -> Result<PathBuf, String> {
-    use std::os::unix::fs::DirBuilderExt;
     let root = Path::new(folder).join(STAGING_DIR);
     std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
-    match std::fs::DirBuilder::new().mode(0o700).create(&root) {
+    match platform::create_private_dir(&root) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             if !std::fs::symlink_metadata(&root).map_err(|error| error.to_string())?.is_dir() {
@@ -1193,10 +1317,10 @@ fn create_staging(folder: &str, id: &str) -> Result<PathBuf, String> {
             return Err(format!("Could not create the temporary download folder: {error}"))
         }
     }
+    // Also applied to a folder left by an older build, so an existing install gets it too.
+    platform::hide_path(&root);
     let path = root.join(sanitize_component(id));
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&path)
+    platform::create_private_dir(&path)
         .map_err(|error| format!("Could not prepare this download: {error}"))?;
     Ok(path)
 }
@@ -1226,9 +1350,7 @@ fn publish(
     if !parent.canonicalize().map_err(|error| error.to_string())?.starts_with(&root) {
         return Err("The artist folder points outside your download folder.".into());
     }
-    std::fs::File::open(&produced)
-        .and_then(|file| file.sync_all())
-        .map_err(|error| error.to_string())?;
+    platform::sync_file(&produced).map_err(|error| error.to_string())?;
     let stem =
         path.file_stem().and_then(|value| value.to_str()).ok_or("Invalid download filename.")?;
     // Companion artwork/lyrics validated down to regular, non-empty files inside this staging
@@ -1237,7 +1359,7 @@ fn publish(
     // Flush each validated companion to disk before publishing it, matching the audio's durability
     // above. Best-effort: a flush failure must not block saving the file.
     for (_, source) in &companions {
-        let _ = std::fs::File::open(source).and_then(|file| file.sync_all());
+        let _ = platform::sync_file(source);
     }
     for suffix in 0..1000 {
         let destination = if suffix == 0 {
@@ -1359,19 +1481,7 @@ fn file_present(job: &DownloadJob) -> bool {
 }
 
 fn open_path(path: &Path) -> Result<(), String> {
-    let mut child = Command::new("xdg-open")
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| format!("Could not open the folder: {error}"))?;
-    // A folder handler may remain open for hours. Reap asynchronously so an open file manager
-    // cannot hold Tokio's blocking pool (and therefore daemon shutdown) alive.
-    tokio::spawn(async move {
-        let _ = child.wait().await;
-    });
-    Ok(())
+    platform::open_path(path)
 }
 
 fn sanitize_settings(mut settings: DownloadSettings) -> Result<DownloadSettings, String> {
@@ -1391,7 +1501,7 @@ fn sanitize_settings(mut settings: DownloadSettings) -> Result<DownloadSettings,
     }
     std::fs::create_dir_all(&path)
         .map_err(|error| format!("Could not create the download folder: {error}"))?;
-    let path = path.canonicalize().map_err(|error| error.to_string())?;
+    let path = platform::canonicalize(&path).map_err(|error| error.to_string())?;
     if !path.is_dir() {
         return Err("The download destination is not a folder.".into());
     }
@@ -1464,7 +1574,7 @@ fn trim_history(jobs: &mut Vec<DownloadJob>) {
 }
 
 fn home_dir() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
+    platform::home_dir()
 }
 
 fn parse_progress(line: &str) -> Option<u32> {
@@ -1599,53 +1709,9 @@ fn expand_tilde(raw: &str) -> String {
     }
 }
 
-/// The default download folder: the XDG Music directory's `Ryotunes Omni/`, falling back to
-/// `$HOME/Music/Ryotunes Omni`.
+/// The default download folder: `Ryotunes Omni/` inside the platform's Music directory.
 fn default_music_dir() -> PathBuf {
-    music_root().join("Ryotunes Omni")
-}
-
-/// The user's Music directory: `$XDG_MUSIC_DIR` if absolute, then the `user-dirs.dirs`
-/// `XDG_MUSIC_DIR` entry, else `$HOME/Music`.
-fn music_root() -> PathBuf {
-    if let Some(dir) = std::env::var_os("XDG_MUSIC_DIR") {
-        let p = PathBuf::from(dir);
-        if p.is_absolute() {
-            return p;
-        }
-    }
-    if let Some(p) = xdg_user_music_dir() {
-        return p;
-    }
-    home_dir().join("Music")
-}
-
-/// Parse `XDG_MUSIC_DIR="$HOME/Music"` out of `~/.config/user-dirs.dirs` (or `$XDG_CONFIG_HOME`).
-fn xdg_user_music_dir() -> Option<PathBuf> {
-    let config_home = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| home_dir().join(".config"));
-    let text = std::fs::read_to_string(config_home.join("user-dirs.dirs")).ok()?;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.starts_with('#') {
-            continue;
-        }
-        let Some(rest) = line.strip_prefix("XDG_MUSIC_DIR=") else { continue };
-        let value = rest.trim().trim_matches('"');
-        let expanded = if let Some(tail) = value.strip_prefix("$HOME/") {
-            home_dir().join(tail)
-        } else if value == "$HOME" {
-            home_dir()
-        } else {
-            PathBuf::from(value)
-        };
-        if expanded.is_absolute() {
-            return Some(expanded);
-        }
-    }
-    None
+    platform::music_dir().join("Ryotunes Omni")
 }
 
 fn truncate_chars(s: &str, max: usize) -> String {
@@ -1694,15 +1760,27 @@ mod tests {
     }
 
     fn manager(directory: &Path) -> Arc<Downloads> {
-        let (quit, _) = tokio::sync::mpsc::unbounded_channel();
         Downloads::new(
             Arc::new(Sink),
             Arc::new(SoundCloud::new(directory.join("soundcloud"))),
             directory.join("state"),
-            Lifecycle::new(quit),
+            Arc::new(|_| {}),
             None,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn tool_versions_drop_the_banner() {
+        assert_eq!(
+            version_label(
+                "ffmpeg",
+                "ffmpeg version 9.0.2-essentials_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers"
+            ),
+            "9.0.2-essentials_build-www.gyan.dev"
+        );
+        assert_eq!(version_label("yt-dlp", "2026.12.06\n"), "2026.12.06");
+        assert_eq!(version_label("ffmpeg", "something unexpected"), "something unexpected");
     }
 
     #[test]
@@ -1945,6 +2023,7 @@ mod tests {
         assert_eq!(Path::new(&second).parent().unwrap(), directory.0);
     }
 
+    #[cfg(unix)]
     #[test]
     fn symlinked_staging_and_audio_are_rejected() {
         use std::os::unix::fs::symlink;
@@ -1989,7 +2068,7 @@ mod tests {
             .unwrap()
             .clone();
         assert_eq!(frozen["settings"]["format"], "original");
-        assert!(frozen["settings"]["path"].as_str().unwrap().ends_with("/music"));
+        assert!(Path::new(frozen["settings"]["path"].as_str().unwrap()).ends_with("music"));
         manager.shutdown().await;
         assert_eq!(manager.snapshot()["activeCount"], 0);
         assert_eq!(manager.snapshot()["queuedCount"], 0);

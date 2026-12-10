@@ -19,6 +19,7 @@ static BACKGROUND_MODE: AtomicBool = AtomicBool::new(false);
 static BUILDING_MAIN: AtomicBool = AtomicBool::new(false);
 static IDLE_EXIT_EPOCH: AtomicU64 = AtomicU64::new(0);
 static QUITTING: AtomicBool = AtomicBool::new(false);
+static DOWNLOADS_BUSY: AtomicBool = AtomicBool::new(false);
 static MAIN_READY: AtomicBool = AtomicBool::new(false);
 
 const IDLE_EXIT_GRACE: Duration = Duration::from_secs(5 * 60);
@@ -338,9 +339,21 @@ pub fn request_quit(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let state =
             handle.try_state::<std::sync::Arc<AppState>>().map(|state| state.inner().clone());
-        if let Some(state) = state {
-            state.shutdown_for_quit().await;
-        }
+        let downloads = handle
+            .try_state::<std::sync::Arc<ryotunes_core::downloads::Downloads>>()
+            .map(|downloads| downloads.inner().clone());
+        tokio::join!(
+            async {
+                if let Some(downloads) = downloads {
+                    downloads.shutdown().await;
+                }
+            },
+            async {
+                if let Some(state) = state {
+                    state.shutdown_for_quit().await;
+                }
+            }
+        );
         handle.exit(0);
     });
 }
@@ -351,8 +364,24 @@ pub fn cancel_idle_exit() {
     IDLE_EXIT_EPOCH.fetch_add(1, Ordering::AcqRel);
 }
 
-fn idle_exit_eligible(background: bool, has_ui: bool, playing: bool) -> bool {
-    background && !has_ui && !playing
+fn idle_exit_eligible(background: bool, has_ui: bool, active: bool) -> bool {
+    background && !has_ui && !active
+}
+
+/// Queued or running downloads keep the backend alive exactly like playback: closing the window
+/// must never abandon a download. Draining the queue re-evaluates the idle deadline.
+pub fn set_downloads_busy(app: &AppHandle, busy: bool) {
+    let was = DOWNLOADS_BUSY.swap(busy, Ordering::AcqRel);
+    if busy {
+        cancel_idle_exit();
+    } else if was {
+        schedule_idle_exit(app);
+    }
+}
+
+fn backend_active(app: &AppHandle) -> bool {
+    DOWNLOADS_BUSY.load(Ordering::Acquire)
+        || app.try_state::<std::sync::Arc<AppState>>().is_some_and(|state| state.is_playing())
 }
 
 /// With no user-facing UI and no active music playback, keep the lightweight tray/backend alive
@@ -360,11 +389,7 @@ fn idle_exit_eligible(background: bool, has_ui: bool, playing: bool) -> bool {
 /// resuming playback or reopening a window invalidates the deadline through [`cancel_idle_exit`].
 /// The decision is event-driven and never performs a synchronous mpv property query here.
 pub fn schedule_idle_exit(app: &AppHandle) {
-    let playing = app
-        .try_state::<std::sync::Arc<AppState>>()
-        .map(|state| state.is_playing())
-        .unwrap_or(false);
-    if !idle_exit_eligible(is_background_mode(), has_ui(app), playing) {
+    if !idle_exit_eligible(is_background_mode(), has_ui(app), backend_active(app)) {
         cancel_idle_exit();
         return;
     }
@@ -376,14 +401,12 @@ pub fn schedule_idle_exit(app: &AppHandle) {
         if IDLE_EXIT_EPOCH.load(Ordering::Acquire) != epoch {
             return;
         }
-        let playing = handle
-            .try_state::<std::sync::Arc<AppState>>()
-            .map(|state| state.is_playing())
-            .unwrap_or(false);
-        if !idle_exit_eligible(is_background_mode(), has_ui(&handle), playing) {
+        if !idle_exit_eligible(is_background_mode(), has_ui(&handle), backend_active(&handle)) {
             return;
         }
-        tracing::info!("background playback is inactive; exiting idle Ryotunes Omni process");
+        tracing::info!(
+            "background playback and downloads are inactive; exiting idle Ryotunes Omni process"
+        );
         request_quit(&handle);
     });
 }

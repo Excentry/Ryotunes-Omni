@@ -12,6 +12,43 @@ const SCHEMA_VERSION: i64 = 3;
 
 pub struct Db(Mutex<Connection>);
 
+/// Settings that hold credentials. They are sealed through [`crate::secrets`] before they reach
+/// the file (DPAPI on Windows) and opened when read; `settings_for_keys` never serves them.
+const SECRET_SETTINGS: [&str; 2] = ["session_cookie", "lastfm_session_key"];
+
+/// The value to store for `key`: sealed when it is a credential, unchanged otherwise. Empty values
+/// mean "signed out" and stay empty. If sealing fails the value is stored as before, so a broken
+/// OS cipher costs confidentiality at rest, never the sign-in itself.
+fn seal_setting(key: &str, value: &str) -> String {
+    if value.is_empty() || !SECRET_SETTINGS.contains(&key) {
+        return value.to_owned();
+    }
+    crate::secrets::seal(value).unwrap_or_else(|error| {
+        tracing::warn!(setting_key = key, %error, "could not seal credential; storing it unsealed");
+        value.to_owned()
+    })
+}
+
+/// Seal credentials an older build stored as plaintext. Runs on every open and is a no-op once
+/// everything is sealed (and always on platforms where sealing is the identity).
+fn seal_legacy_secrets(conn: &Connection) {
+    for key in SECRET_SETTINGS {
+        let Ok(stored) = conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+            r.get::<_, String>(0)
+        }) else {
+            continue;
+        };
+        if stored.is_empty() || crate::secrets::is_sealed(&stored) {
+            continue;
+        }
+        let sealed = seal_setting(key, &stored);
+        if sealed != stored {
+            let _ = conn
+                .execute("UPDATE settings SET value = ?2 WHERE key = ?1", [key, sealed.as_str()]);
+        }
+    }
+}
+
 /// Unix seconds. Lives here because every wall-clock value in the app is a column in this file
 /// (`expires_at`, `played_at`, `fetched_at`) or something stored alongside them.
 pub fn now_secs() -> i64 {
@@ -135,6 +172,7 @@ impl Db {
         // built up before anything pruned at all (1803 rows, 1772 of them expired, on a real
         // install) would sit there until it happened to.
         let _ = conn.execute("DELETE FROM stream_url_cache WHERE expires_at <= ?1", [now_secs()]);
+        seal_legacy_secrets(&conn);
         Ok(Db(Mutex::new(conn)))
     }
 
@@ -142,7 +180,19 @@ impl Db {
 
     pub fn get_setting(&self, key: &str) -> Option<String> {
         let conn = self.0.lock().unwrap();
-        conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).ok()
+        let stored: String = conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
+            .ok()?;
+        if !SECRET_SETTINGS.contains(&key) {
+            return Some(stored);
+        }
+        match crate::secrets::open(&stored) {
+            Ok(value) => Some(value),
+            Err(error) => {
+                tracing::warn!(setting_key = key, %error, "stored credential cannot be opened; treating it as signed out");
+                None
+            }
+        }
     }
 
     pub fn set_setting(&self, key: &str, value: &str) {
@@ -156,7 +206,7 @@ impl Db {
         conn.execute(
             "INSERT INTO settings(key, value) VALUES(?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [key, value],
+            [key, seal_setting(key, value).as_str()],
         )?;
         Ok(())
     }
@@ -200,12 +250,13 @@ impl Db {
         data_sync_id: Option<&str>,
         account_json: &str,
     ) -> rusqlite::Result<()> {
+        let session_cookie = seal_setting("session_cookie", session_cookie);
         let mut conn = self.0.lock().unwrap();
         let tx = conn.transaction()?;
         tx.execute(
             "INSERT INTO settings(key, value) VALUES('session_cookie', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [session_cookie],
+            [session_cookie.as_str()],
         )?;
         tx.execute(
             "INSERT INTO settings(key, value) VALUES('selected_identity_json', ?1)
@@ -234,12 +285,13 @@ impl Db {
     /// the marker and removal of stale identity projections in the same transaction means a crash
     /// during the required picker cannot restart into YouTube's default channel silently.
     pub fn set_pending_auth_selection(&self, session_cookie: &str) -> rusqlite::Result<()> {
+        let session_cookie = seal_setting("session_cookie", session_cookie);
         let mut conn = self.0.lock().unwrap();
         let tx = conn.transaction()?;
         tx.execute(
             "INSERT INTO settings(key, value) VALUES('session_cookie', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [session_cookie],
+            [session_cookie.as_str()],
         )?;
         for key in ["selected_identity_json", "data_sync_id", "account_json"] {
             tx.execute("DELETE FROM settings WHERE key = ?1", [key])?;
@@ -268,6 +320,8 @@ impl Db {
     }
 
     pub fn settings_for_keys(&self, keys: &[&str]) -> Vec<(String, String)> {
+        let keys: Vec<&str> =
+            keys.iter().copied().filter(|key| !SECRET_SETTINGS.contains(key)).collect();
         if keys.is_empty() {
             return Vec::new();
         }
@@ -1404,6 +1458,78 @@ mod tests {
         assert_eq!(d.get_setting("selected_identity_json"), None);
         assert_eq!(d.get_setting("data_sync_id"), None);
         assert_eq!(d.get_setting("account_json"), None);
+    }
+
+    fn raw_setting(d: &Db, key: &str) -> Option<String> {
+        let conn = d.0.lock().unwrap();
+        conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).ok()
+    }
+
+    #[test]
+    fn credentials_are_sealed_at_rest_and_read_back_plain() {
+        let d = db();
+        d.set_setting("lastfm_session_key", "lastfm-secret-1");
+        d.set_auth_identity("SAPISID=cookie-secret", "{}", None, "{}").unwrap();
+        d.set_setting("volume", "42");
+        assert_eq!(d.get_setting("lastfm_session_key").as_deref(), Some("lastfm-secret-1"));
+        assert_eq!(d.get_setting("session_cookie").as_deref(), Some("SAPISID=cookie-secret"));
+        assert_eq!(
+            raw_setting(&d, "volume").as_deref(),
+            Some("42"),
+            "ordinary settings stay plain"
+        );
+        assert!(d
+            .settings_for_keys(&["session_cookie", "volume"])
+            .iter()
+            .all(|(k, _)| k == "volume"));
+        if cfg!(windows) {
+            for (key, secret) in
+                [("lastfm_session_key", "lastfm-secret-1"), ("session_cookie", "cookie-secret")]
+            {
+                let raw = raw_setting(&d, key).unwrap();
+                assert!(crate::secrets::is_sealed(&raw), "{key} sealed at rest");
+                assert!(!raw.contains(secret), "{key} plaintext absent from the file");
+            }
+        }
+        d.set_setting("lastfm_session_key", "");
+        assert_eq!(
+            raw_setting(&d, "lastfm_session_key").as_deref(),
+            Some(""),
+            "signing out stays empty"
+        );
+    }
+
+    #[test]
+    fn legacy_plaintext_credentials_are_sealed_on_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.sqlite");
+        {
+            let d = Db::open(&path).unwrap();
+            let conn = d.0.lock().unwrap();
+            conn.execute(
+                "INSERT INTO settings(key, value) VALUES('session_cookie', 'SAPISID=legacy')",
+                [],
+            )
+            .unwrap();
+        }
+        let d = Db::open(&path).unwrap();
+        assert_eq!(d.get_setting("session_cookie").as_deref(), Some("SAPISID=legacy"));
+        let raw = raw_setting(&d, "session_cookie").unwrap();
+        assert_eq!(crate::secrets::is_sealed(&raw), cfg!(windows));
+    }
+
+    #[test]
+    fn an_unreadable_credential_reads_as_signed_out() {
+        let d = db();
+        {
+            let conn = d.0.lock().unwrap();
+            conn.execute(
+                "INSERT INTO settings(key, value) VALUES('session_cookie', 'dpapi:v1:AAAA')",
+                [],
+            )
+            .unwrap();
+        }
+        assert_eq!(d.get_setting("session_cookie"), None);
     }
 }
 

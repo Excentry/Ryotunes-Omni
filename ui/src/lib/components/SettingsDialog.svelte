@@ -23,6 +23,8 @@
 	import { getVersion } from '@tauri-apps/api/app';
 	import { thumb } from '$lib/thumb';
 	import RyokuSpecimen from '$lib/components/RyokuSpecimen.svelte';
+	import LogViewer from '$lib/components/LogViewer.svelte';
+	import { WEB_ENGINE } from '$lib/platform';
 	import { setInterfaceScale } from '$lib/zoom';
 	import { KEYBIND_GROUPS } from '$lib/shortcuts';
 	import { normalizeSearchText } from '$lib/localsearch';
@@ -91,7 +93,11 @@
 		}
 		if (tab === 'data') return t('Tape, cache and transport — the local path that keeps playback immediate.');
 		if (tab === 'keybinds') return t('Keyboard flow is part of the instrument: searchable, grouped and always in sync with the live bindings.');
-		return `${t('Ryotunes Omni')}${appVersion ? ` ${appVersion}` : ''} — ${t('an independent music player built around Rust, mpv and WebKitGTK.')}`;
+		return `${t('Ryotunes Omni')}${appVersion ? ` ${appVersion}` : ''} — ${t(
+			WEB_ENGINE === 'WebView2'
+				? 'an independent music player built around Rust, mpv and WebView2.'
+				: 'an independent music player built around Rust, mpv and WebKitGTK.'
+		)}`;
 	});
 	const settingsReadout = $derived.by(() => {
 		if (tab === 'general') {
@@ -123,7 +129,7 @@
 			`VERSION|${appVersion || '—'}`,
 			`SHELL|RYOKU`,
 			`ENGINE|RUST + MPV`,
-			`UI|WEBKITGTK`
+			`UI|${WEB_ENGINE.toUpperCase()}`
 		];
 	});
 	// Reload persisted settings whenever the instrument opens.
@@ -768,7 +774,7 @@
 						<p class="mt-1 text-sm text-muted-foreground">
 							{t("A focused Ryoku desktop music instrument: your YouTube Music library, local media controls, queue, lyrics and playback engine in one paper-and-ink surface.")}
 						</p>
-						<div class="ryo-about-build"><span>VERSION</span><strong>{appVersion || '—'}</strong><span>ENGINE</span><strong>RUST + MPV</strong><span>UI</span><strong>TAURI / WEBKITGTK</strong></div>
+						<div class="ryo-about-build"><span>VERSION</span><strong>{appVersion || '—'}</strong><span>ENGINE</span><strong>RUST + MPV</strong><span>UI</span><strong>TAURI / {WEB_ENGINE.toUpperCase()}</strong></div>
 					</div>
 					<div class="border-b py-3">
 						<div class="font-medium">Software updates</div>
@@ -815,6 +821,13 @@
 								{/if}
 							</div>
 						{/if}
+					</div>
+					<div class="border-b py-3">
+						<div class="font-medium">{t('Diagnostics')}</div>
+						<p class="mt-0.5 text-sm text-muted-foreground">
+							{t('Warnings and errors are kept in a local, rotating log. Cookies, tokens and signed links are removed before anything is written. Nothing is sent anywhere.')}
+						</p>
+						<div class="mt-3"><LogViewer /></div>
 					</div>
 					<div class="border-b py-3">
 						<div class="font-medium">Made by</div>

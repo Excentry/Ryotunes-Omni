@@ -113,8 +113,7 @@ fn canonical_music_folder(raw: &str) -> Result<String, String> {
     if raw.is_empty() {
         return Err("Choose a music folder.".into());
     }
-    let path = std::path::Path::new(raw)
-        .canonicalize()
+    let path = ryotunes_core::platform::canonicalize(std::path::Path::new(raw))
         .map_err(|_| "That music folder no longer exists or cannot be accessed.")?;
     if !path.is_dir() {
         return Err("Choose a directory, not a file.".into());
@@ -1914,6 +1913,150 @@ pub async fn lastfm_status(state: St<'_>) -> Result<serde_json::Value, String> {
     Ok(crate::lastfm::status(&state))
 }
 
+// --- Sound effects ----------------------------------------------------------------------------
+//
+// Same contract as the daemon's `get_audio_fx`/`set_audio_fx`. The core validates the ranges,
+// applies everything as one mpv filter chain, and echoes the result as the `audio-fx` event.
+
+#[tauri::command]
+pub async fn get_audio_fx(state: St<'_>) -> Result<player::AudioFx, String> {
+    Ok(state.audio_fx())
+}
+
+#[tauri::command]
+pub async fn set_audio_fx(
+    state: St<'_>,
+    speed: f64,
+    semitones: i32,
+    reverb: f64,
+    bass: f64,
+    width: f64,
+) -> Result<(), String> {
+    state.set_audio_fx(player::AudioFx { speed, semitones, reverb, bass_db: bass, width })
+}
+
+// --- Downloads --------------------------------------------------------------------------------
+//
+// Same names, arguments and results as the daemon's socket methods; the service is shared through
+// `ryotunes-core`. Progress and queue changes arrive as the `downloads-changed` event.
+
+type Dl<'a> = tauri::State<'a, Arc<ryotunes_core::downloads::Downloads>>;
+
+#[tauri::command]
+pub async fn get_download_tools() -> Result<ryotunes_core::downloads::DownloadTools, String> {
+    Ok(ryotunes_core::downloads::Downloads::tools().await)
+}
+
+/// Install (`update = false`) or update yt-dlp/FFmpeg through winget.
+#[tauri::command]
+pub async fn manage_download_tool(
+    tool: ryotunes_core::downloads::Tool,
+    update: bool,
+) -> Result<String, String> {
+    ryotunes_core::downloads::manage_tool(tool, update).await
+}
+
+#[tauri::command]
+pub async fn get_download_settings(
+    downloads: Dl<'_>,
+) -> Result<ryotunes_core::downloads::DownloadSettings, String> {
+    Ok(downloads.settings())
+}
+
+#[tauri::command]
+pub async fn set_download_settings(
+    downloads: Dl<'_>,
+    settings: ryotunes_core::downloads::DownloadSettings,
+) -> Result<ryotunes_core::downloads::DownloadSettings, String> {
+    downloads.set_settings(settings)
+}
+
+#[tauri::command]
+pub async fn get_downloads(downloads: Dl<'_>) -> Result<serde_json::Value, String> {
+    Ok(downloads.snapshot())
+}
+
+#[tauri::command]
+pub async fn enqueue_download(
+    downloads: Dl<'_>,
+    video_id: String,
+    title: String,
+    artists: Option<String>,
+    thumbnail: Option<String>,
+) -> Result<ryotunes_core::downloads::DownloadJob, String> {
+    downloads.enqueue(video_id, title, artists.unwrap_or_default(), thumbnail.unwrap_or_default())
+}
+
+#[tauri::command]
+pub async fn enqueue_collection(
+    downloads: Dl<'_>,
+    entries: Vec<ryotunes_core::downloads::CollectionEntry>,
+) -> Result<serde_json::Value, String> {
+    downloads.enqueue_collection(entries)
+}
+
+#[tauri::command]
+pub async fn cancel_download(downloads: Dl<'_>, id: String) -> Result<(), String> {
+    downloads.cancel(&id)
+}
+
+#[tauri::command]
+pub async fn retry_download(
+    downloads: Dl<'_>,
+    id: String,
+) -> Result<ryotunes_core::downloads::DownloadJob, String> {
+    downloads.retry(&id)
+}
+
+#[tauri::command]
+pub async fn clear_download_history(downloads: Dl<'_>) -> Result<(), String> {
+    downloads.clear_history()
+}
+
+#[tauri::command]
+pub async fn open_download(downloads: Dl<'_>, id: String) -> Result<(), String> {
+    downloads.open(&id)
+}
+
+#[tauri::command]
+pub async fn open_download_folder(downloads: Dl<'_>) -> Result<(), String> {
+    downloads.open_folder()
+}
+
+// --- Diagnostics ------------------------------------------------------------------------------
+
+/// Same contract as the daemon's `get_logs`: newest-first, filtered, already redacted.
+#[tauri::command]
+pub async fn get_logs(
+    level: Option<String>,
+    source: Option<String>,
+    query: Option<String>,
+    limit: Option<usize>,
+) -> Result<serde_json::Value, String> {
+    Ok(crate::diagnostics::snapshot(
+        level.as_deref().unwrap_or("warn"),
+        source.as_deref().unwrap_or("all"),
+        query.as_deref().unwrap_or(""),
+        limit.unwrap_or(500).clamp(1, 2000),
+    ))
+}
+
+#[tauri::command]
+pub async fn log_client_error(
+    message: String,
+    target: Option<String>,
+    level: Option<String>,
+) -> Result<(), String> {
+    let level = if level.as_deref() == Some("warn") { "warn" } else { "error" };
+    crate::diagnostics::record(level, "client", target.as_deref().unwrap_or("client"), &message);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_logs_folder() -> Result<(), String> {
+    crate::diagnostics::open_logs_folder()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1946,6 +2089,12 @@ mod tests {
         assert!(canonical_music_folder(temp.to_string_lossy().as_ref()).is_ok());
         #[cfg(unix)]
         assert!(canonical_music_folder("/").is_err());
+        #[cfg(windows)]
+        {
+            let folder = canonical_music_folder(temp.to_string_lossy().as_ref()).unwrap();
+            assert!(!folder.starts_with(r"\\?\"), "stored folders use the ordinary drive form");
+            assert!(canonical_music_folder(r"C:\").is_err());
+        }
     }
 
     #[test]

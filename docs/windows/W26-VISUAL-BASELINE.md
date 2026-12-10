@@ -1,6 +1,6 @@
 # W26 — Baseline visual Ryotunes para Windows
 
-Estado: comparación repetida el 2026-11-26, con follow-up de Lyrics en Windows 11 (ver [resultados](#resultados-de-la-comparación-2026-11-26)). Lyrics ya sigue la composición Linux; el usuario acepta el diseño Omni actual de Álbum, Artista, Search y Library. Faltan pruebas autenticadas y de ventana mini; W26 sigue parcial.
+Estado: baseline W26 validado por el usuario con los límites descritos en [comparación del 2026-11-26](#resultados-de-la-comparación-2026-11-26), [revalidación sin sesión del PR #122](#revalidación-y-comparación-w26-sin-sesión-del-pr-122-2026-12-02) y [validación de sesión y mini-player en Windows](#validación-en-windows-con-sesión-y-mini-player). Lyrics sigue la composición Linux; el usuario acepta el diseño Omni de Álbum, Artista, Search y Library. No se verificó la sesión autenticada en Linux ni el cotejo 1:1 del mini-player; esas omisiones no implican equivalencia y quedan aceptadas para este baseline.
 
 ## Autoridad visual
 
@@ -91,10 +91,27 @@ El rail colapsado, botones del álbum, fuente embebida, color claro y estados de
 
 Entorno de la comparación inicial reportado por el host: `Windows 10 Pro`, versión `10.0.26300.0`, Node `v26.13.0`, pnpm `12.18.0`, Cargo `1.99.1`. El follow-up posterior confirmó `Windows 11 Pro`, build `26300`, y renderizó Lyrics en WebView2.
 
-No cubierto: sesión iniciada, ventana mini, otras resoluciones/escalas, proveedor distinto de YouTube Music ni resolución de las diferencias de composición. W26 permanece parcial.
+Esta comparación no cubrió sesión iniciada, ventana mini, otras resoluciones/escalas ni proveedores distintos de YouTube Music.
+
+## Validación en Windows con sesión y mini-player
+
+| Zona | Resultado en Windows | Límite aceptado |
+| --- | --- | --- |
+| Sesión iniciada | Home mostró secciones con artwork y Biblioteca mostró sus pestañas sin aviso de error. | Linux no se probó con sesión autenticada; no se afirma paridad autenticada. |
+| Mini-player | Portada a la izquierda; título, pestañas, seek y transporte a la derecha, como dispone `client/mini/MiniPlayer.qml`. Los títulos largos usaron elipsis. Queue conservó el scroll, Lyrics mantuvo visible la línea activa y Play/Pause cambió de icono. | Windows se validó en ejecución y contra QML; no se obtuvo referencia Linux 1:1. |
+
+La apertura y el retorno del mini-player se repitieron sin reproducir el fallo previo. Las capturas Windows a 724×356 y escala 1 se conservaron durante la revisión; luego se retiraron los artefactos temporales como se había acordado. No se obtuvo una referencia Linux 1:1. El [changelog](CHANGELOG.md#w26--comparación-visual-en-ejecución-linuxwindows) registra el entorno, el cierre aceptado y los límites de la prueba.
+
+## Revalidación y comparación W26 sin sesión del PR #122 (2026-12-02)
+
+En Docker Desktop `linux/amd64`, el laboratorio Arch de `scripts/dev/visual-parity/` compiló `ryotunesd` desde `394bf39` con `cargo build --locked -p ryotunesd`. El test `cargo test --locked -p ryotunes-core late_radio_hydration_does_not_repeat_autoplay_tracks` pasó (1/1). `capture.sh` generó 20 capturas públicas en claro/oscuro; `playback.json` confirmó *Get Lucky* de Daft Punk avanzando a 45,2 s.
+
+Windows se compiló con `pnpm build` y `cargo tauri build --debug --no-bundle -- --locked`. Para conservar un perfil visual preexistente de 428 archivos, la captura WebView2 usó un identificador aislado nuevo. Ambos lados usaron viewport 1376×820 y escala 1; el comparador produjo 20 JPEG pareados en [`w26/2026-12-02/`](w26/2026-12-02/). Fraunces y Space Grotesk cargaron como fuentes propias en WebView2. El estado de rail colapsado quedó correctamente capturado en ambos lados. Home y Search difieren por datos en vivo; se mantienen las diferencias de composición ya aceptadas en Search, Library, Álbum y Artista. Home cargando mostró skeletons en Linux y contenido cargado en Windows al segundo 1,5. Now Playing/Lyrics conserva la composición de dos columnas.
+
+No se comparan `dark-10-nowplaying-queue` ni `light-10-nowplaying-queue`: la captura Linux muestra Queue vacío y no representa el mismo estado que Windows. Las capturas son sin sesión y no incluyen mini-player Linux. El intento de capturarlo falló en Weston headless, que no ofrece el protocolo layer-shell requerido; la adaptación temporal a una ventana flotante tampoco generó una captura válida. El capturador aplicó `set_volume(0)` antes de playback y la llamada terminó sin error; el volumen cero es mute en el reproductor. El `volume: 100` de `playback.json` es la preferencia guardada, no el nivel activo. Estas limitaciones quedan aceptadas para el baseline W26; no se afirma paridad en los estados excluidos.
 
 ## Alcance y límites
 
 - W26 no autoriza mejoras de navegación, accesibilidad, nuevas funciones, cambio de marca ni rediseño; esas propuestas requieren trabajo separado.
 - La tabla de diferencias estáticas se basa en el código fuente; la comparación en ejecución de 2026-11-19 cubre solo los estados sin sesión listados arriba.
-- `pnpm check`/`pnpm build` comprueban frontend, no fidelidad visual ni WebView2. Con sesión, la ventana mini, otras resoluciones y escalas y proveedores distintos de YouTube Music siguen sin comparar.
+- `pnpm check`/`pnpm build` comprueban frontend, no fidelidad visual ni WebView2. W26 no establece paridad para sesión autenticada Linux, mini-player Linux, otras resoluciones/escalas ni proveedores distintos de YouTube Music.

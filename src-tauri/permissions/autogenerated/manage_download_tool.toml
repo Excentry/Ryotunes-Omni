@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-manage-download-tool"
+description = "Enables the manage_download_tool command without any pre-configured scope."
+commands.allow = ["manage_download_tool"]
+
+[[permission]]
+identifier = "deny-manage-download-tool"
+description = "Denies the manage_download_tool command without any pre-configured scope."
+commands.deny = ["manage_download_tool"]

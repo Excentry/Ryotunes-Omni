@@ -1,9 +1,7 @@
 mod app;
 mod auth_events;
 mod browser_auth;
-mod diagnostics;
-mod download_media;
-mod downloads;
+use ryotunes_core::{diagnostics, downloads};
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod glibc_compat;
 mod gtk_thread;
@@ -26,15 +24,15 @@ use tracing_subscriber::util::SubscriberInitExt as _;
 fn main() -> anyhow::Result<()> {
     // Panics and warn+ tracing land in the diagnostics ring + rolling file before anything
     // else can fail, so even a daemon that dies on launch leaves evidence for the next session.
-    diagnostics::install_panic_hook();
+    diagnostics::install_panic_hook("daemon");
     let logs_dir = app::paths().data_dir.join("logs");
-    let _diagnostics = diagnostics::Diagnostics::install(&logs_dir);
+    let _diagnostics = diagnostics::Diagnostics::install(&logs_dir, "daemon.log");
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()),
         )
         .with(tracing_subscriber::fmt::layer())
-        .with(diagnostics::CaptureLayer)
+        .with(diagnostics::CaptureLayer::new("daemon"))
         .init();
 
     let path = ryotunes_protocol::socket_path();
@@ -103,7 +101,10 @@ fn main() -> anyhow::Result<()> {
             sink.clone(),
             state.soundcloud.clone(),
             data_dir,
-            lifecycle.clone(),
+            {
+                let lifecycle = lifecycle.clone();
+                Arc::new(move |busy| lifecycle.downloads_busy_changed(busy))
+            },
             Some(state.clone()),
         )?;
 

@@ -19,8 +19,8 @@ use std::time::Duration;
 use innertube::{Clients, InnerTube, Locale, Session};
 use player::{Player, PlayerEvent};
 use ryotunes_core::{
-    cipher, db, discord, lastfm, listentogether, local, lyrics, media, orchestrator, potoken,
-    radio, state,
+    cipher, db, diagnostics, discord, lastfm, listentogether, local, lyrics, media, orchestrator,
+    potoken, radio, state,
 };
 use tauri::{Emitter, Manager};
 
@@ -219,12 +219,20 @@ pub fn run() {
 
     // Public builds stay quiet by default so normal playback does not become a listening-history
     // log. Developers can opt into detail with RUST_LOG=info (or a narrower target filter).
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "warn,app_lib=warn,discord_rich_presence=error".into()),
-        )
-        .init();
+    {
+        use tracing_subscriber::layer::SubscriberExt as _;
+        use tracing_subscriber::util::SubscriberInitExt as _;
+
+        diagnostics::install_panic_hook("host");
+        tracing_subscriber::registry()
+            .with(
+                tracing_subscriber::EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| "warn,app_lib=warn,discord_rich_presence=error".into()),
+            )
+            .with(tracing_subscriber::fmt::layer())
+            .with(diagnostics::CaptureLayer::new("host"))
+            .init();
+    }
 
     // On Hyprland the compositor owns float/tile policy. Install the exact main-window rule before
     // Tauri creates a visible surface; the config keeps main hidden until the SPA has mounted.
@@ -237,6 +245,10 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             tray::show_main(app);
         }))
+        // Hidden cipher/PoToken harnesses load from here so the main window's CSP never reaches them.
+        .register_uri_scheme_protocol(webview::HARNESS_SCHEME, |_ctx, request| {
+            webview::serve_harness(&request)
+        })
         // Folder picker for the local-music library (local.rs).
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
@@ -251,6 +263,7 @@ pub fn run() {
             // location (XDG_DATA_HOME on Linux).
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
+            diagnostics::Diagnostics::install(&data_dir.join("logs"), "ryotune-omni.log");
 
             // Large, disposable audio belongs in the cache location instead of application data.
             // If a platform cannot provide a cache directory, keep it private under app data rather
@@ -428,6 +441,23 @@ pub fn run() {
                 lastfm,
             ));
             app.manage(app_state.clone());
+
+            // Downloads share the app data dir for their durable queue/history and reuse the core
+            // SoundCloud client and lyrics/HTTP stack. Active work keeps the backend alive across a
+            // closed window, exactly like playback.
+            let downloads = {
+                let busy_handle = handle.clone();
+                ryotunes_core::downloads::Downloads::new(
+                    sink.clone(),
+                    app_state.soundcloud.clone(),
+                    data_dir.clone(),
+                    std::sync::Arc::new(move |busy| {
+                        main_window::set_downloads_busy(&busy_handle, busy)
+                    }),
+                    Some(app_state.clone()),
+                )?
+            };
+            app.manage(downloads);
 
             // OS media control presses (media keys, MPRIS, Windows taskbar) come off `media_rx`;
             // apply them to the now-managed AppState on the Tauri runtime.
@@ -650,6 +680,23 @@ pub fn run() {
             commands::lastfm_disconnect,
             commands::lastfm_status,
             commands::open_external,
+            commands::get_logs,
+            commands::log_client_error,
+            commands::open_logs_folder,
+            commands::get_audio_fx,
+            commands::set_audio_fx,
+            commands::get_download_tools,
+            commands::manage_download_tool,
+            commands::get_download_settings,
+            commands::set_download_settings,
+            commands::get_downloads,
+            commands::enqueue_download,
+            commands::enqueue_collection,
+            commands::cancel_download,
+            commands::retry_download,
+            commands::clear_download_history,
+            commands::open_download,
+            commands::open_download_folder,
             spotify::spotify_status,
             spotify::spotify_sign_in,
             spotify::spotify_sign_out,

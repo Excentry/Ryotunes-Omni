@@ -37,6 +37,14 @@ The script builds the app with `tauri.visual-parity.conf.json`, whose identifier
 
 The capture overrides the viewport to 1376×820 at device scale 1, so it does not depend on the monitor's DPI.
 
+For a focused mini-player comparison, start the isolated Windows app with WebView2 remote debugging enabled, then run:
+
+```powershell
+node scripts/dev/visual-parity/win-mini-capture.mjs 9337 <output directory>
+```
+
+It searches the public Daft Punk track, applies `set_volume(0)` before playback, and captures Now, Lyrics and Queue at 724×356 and scale 1. It opens and closes only the mini-player window.
+
 ## Side-by-side images
 
 ```powershell

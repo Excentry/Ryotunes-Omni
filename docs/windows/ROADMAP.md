@@ -190,12 +190,12 @@ Las fases son puertas de avance, no fechas. El equipo estima duración después 
 
 | Estado / ID | Responsable | Tarea | Aceptación |
 | --- | --- | --- | --- |
-| ◐ W10 | @Excentry | Resolver grafo Cargo Windows por target/features — **inventario estático hecho; check MSVC bloqueado por recurso ausente** | Paquetes activos, build dependencies, APIs Unix y DLL requeridas documentadas; [inventario W10](W10-CARGO-WINDOWS-INVENTORY.md) registra el intento de build y el bloqueo |
-| ☐ W11 | @Excentry | Definir entorno MSVC x64 en Windows 11 | Versiones Rust/Node/pnpm/VS C++/SDK registradas; pasos reproducibles desde máquina limpia |
+| ☑ W10 | @Excentry | Resolver grafo Cargo Windows por target/features. [Inventario y check MSVC](W10-CARGO-WINDOWS-INVENTORY.md) | Grafo, build dependencies y límites Unix documentados; `cargo check` MSVC x64 pasa con el DLL/import library fijados. Bundle/runtime siguen en W12/W20/W80 |
+| ◐ W11 | @Excentry | Definir entorno MSVC x64 en Windows 11. [Inventario local](CHANGELOG.md#2026-12-08--w11-inventario-del-entorno-msvc-local) | Inventario de host registrado; falta fijar receta reproducible y validarla desde una VM Windows 11 limpia |
 | ◐ W12 | @Excentry | Auditar libmpv Windows — **DLL oficial fijada; pareja standalone publicada** | Issue #44 confirma el DLL de run `41150745596`, SHA-256 `6a6ac973…d13f56`. Runs `42633039181` y `42649762198` pasaron en `windows-2025`; el segundo ejecutó `prepare-libmpv.ps1`, verificó el DLL, construyó MSI/NSIS e instaló/desinstaló ambos. Esto no equivale a una prueba manual en Windows Sandbox. La pareja DLL/fuentes está publicada en [libmpv-6a6ac973-r2](https://github.com/Excentry/Ryotune-Omni/releases/tag/libmpv-6a6ac973-r2), con hashes verificados en descarga; `prepare-libmpv.ps1` fija el ZIP, DLL e import library de r2. El paquete contiene MinGW-w64 `7213d719`, GCC 16.2.0, crosstool-NG/patches y mapa de los 101 objetos GCC, con límites documentados: no recompilación byte-a-byte, patch 0004 afecta headers potenciales y la imagen toolchain no se reconstruyó desde fuentes. W12/#44 sigue parcial hasta integrar; faltan Sandbox manual, auditoría completa por archivo y revisión de distribución combinada de la aplicación. El asset release no es un release de la aplicación ni clearance legal. |
 | ☑ W13 | @IsaVonxz-type | Ejecutar baseline Svelte/Tauri. [Evidencia](CHANGELOG.md#w13--baseline-local-ejecutada) | `pnpm check`, build y nueve checks puros pasaron; toolchain/resultados registrados en el changelog. No equivale a validar Tauri en runtime Windows |
 | ☑ W14 | @IsaVonxz-type | Comparar comandos/eventos Tauri con daemon. [Matriz](CONTRACT-MATRIX.md) y [evidencia](CHANGELOG.md#w14--cotejo-estático-tauridaemon) | Matriz por método/evento y tests Linux registrados en [el apéndice W14](CONTRACT-MATRIX.md); integración UI-host y runtime Windows siguen como gates W21/W34 |
-| ☐ W15 | @Excentry | Añadir CI Windows no-publicadora | Compila solo paquetes seleccionados; permisos de workflow mínimos; no firma ni publica |
+| ☑ W15 | @Excentry | Añadir CI Windows no-publicadora. [Evidencia](CHANGELOG.md#2026-12-08--w15-verificación-de-ci-windows-no-publicadora) | `ci.yml` ejecuta el conjunto seleccionado en Windows 2025; permisos `contents: read`; no firma ni publica |
 
 **Salida:** build repetible, limitaciones demostradas, y no hay dependencias nativas críticas desconocidas.
 
@@ -207,9 +207,8 @@ Las fases son puertas de avance, no fechas. El equipo estima duración después 
 | ☑ W21 | @IsaVonxz-type | Prueba Tauri/WebView2 y configuración por plataforma. [Evidencia](CHANGELOG.md#w21--pruebas-tauriwebview2-windows-estado-propio) | UI instalada, IPC exitoso/rechazado, evento, SMTC/controles incl. seek, fallo fail-soft sin HWND, hide/reopen, Quit y reinicio sin procesos residuales; evidencia y límites en el changelog |
 | ☑ W22 | @IsaVonxz-type | Probar bridge JavaScript y login YouTube. [Evidencia](CHANGELOG.md#w22--harness-de-bridgelogin-estado-propio). *Retest 2FA regional completado contra el SHA exacto de PR #31 en Windows 11/WebView2; autenticación, carga de Library y cancelación confirmadas; límites registrados.* | Harness correcto; timeout, cancelación, cookies esperadas, fallo recuperable y redirect regional verificados |
 | ◐ W23 | @Excentry | Comparar transporte Spotify — **candidato de laboratorio: Sink → canal acotado → HTTP autenticado sobre TCP loopback → libmpv; named pipe queda como comparador** ([evidencia](CHANGELOG.md#w23--spike-de-transportes-spotify)) | Transporte integrado/viable; latencia, pausa, seek, backpressure, EOF, cancelación y handles medidos en Windows 11 con audio real |
-| ☐ W24 | Ambos | Validar el host integrado Tauri acordado | Prueba demuestra continuidad al ocultar/cerrar ventana, Quit limpio, single-instance y dueño único de audio/datos; reabrir arquitectura solo si falla |
-| ☑ W25 | @Excentry | Construir prototipo ejecutable — **clean checkout compilado y ejecutado fuera del checkout con DLL aislada; dependencias inventariadas, fallo por DLL ausente y logs de arranque/cierre registrados; sin VM limpia, revisión cruzada pendiente** | Ejecuta fuera del shell de desarrollo, con dependencias nativas descubiertas y logs útiles |
-| ◐ W26 | @IsaVonxz-type | Elaborar baseline visual Ryotunes ([W26-VISUAL-BASELINE.md](W26-VISUAL-BASELINE.md)). *Follow-up 2026-11-26 en Windows 11: Lyrics corregidas; diseño Omni de Álbum, Artista, Search y Library aceptado. Faltan sesión iniciada y ventana mini.* ([evidencia](CHANGELOG.md#w26--comparación-visual-en-ejecución-linuxwindows)) | [Baseline y diferencias por validar](W26-VISUAL-BASELINE.md); validar visualmente sesión iniciada y mini-player |
+| ☑ W24 | Ambos | Validar el host integrado Tauri acordado. [Evidencia y revisión](CHANGELOG.md#2026-12-08--w24-evidencia-del-host-integrado) | Prueba demuestra continuidad al ocultar/cerrar ventana, Quit limpio, single-instance y dueño único de audio/datos; reabrir arquitectura solo si falla |
+| ☑ W25 | @Excentry | Construir prototipo ejecutable — **clean checkout compilado y ejecutado fuera del checkout con DLL aislada; dependencias inventariadas, fallo por DLL ausente y logs de arranque/cierre registrados; sin VM limpia; [revisión](CHANGELOG.md#2026-12-08--revisión-de-w24-y-w25) aprobada** | Ejecuta fuera del shell de desarrollo, con dependencias nativas descubiertas y logs útiles |
 
 **Salida:** reproducción local en runtime, WebView funcional y decisión explícita para Spotify. Si Spotify se aplaza, publicarlo como limitación aceptada; no marcarlo como portado.
 #### W23 — Transporte Spotify Windows
@@ -228,15 +227,15 @@ Las fases son puertas de avance, no fechas. El equipo estima duración después 
 - Dependencias nativas (`dumpbin /dependents`, solo nombres): el exe importa `libmpv-2.dll` además de librerías del sistema (`kernel32`, `user32`, `gdi32`, `shell32`, `ole32`, `oleaut32`, `comctl32`, `dwmapi`, `shlwapi`, `advapi32`, `crypt32`, `bcrypt`, `ws2_32`, UCRT `api-ms-win-crt-*`) y **`VCRUNTIME140.dll` y `VCRUNTIME140_1.dll`** (CRT de VC++ enlazado dinámicamente). `libmpv-2.dll` es PE x64 y solo importa DLL del sistema (UCRT, `OPENGL32`, `d2d1`, `DWrite`, `AVRT`, `WS2_32`, etc.), sin DLL de terceros. WebView2 Runtime es requisito externo. No se verificó en una máquina sin el redistribuible de VC++ ni sin WebView2 Runtime.
 - DLL ausente: el exe solo, sin `libmpv-2.dll`, termina en menos de 6 s con código `0xC0000135` (`STATUS_DLL_NOT_FOUND`) y sin una línea en stdout/stderr; el único diagnóstico es el código de salida. Con la DLL junto al exe, `Process.Modules` mostró `libmpv-2.dll` cargada desde la carpeta del exe.
 - Arranque y cierre con `RUST_LOG=info` y puerto de depuración de WebView2: ventana `Ryotunes Omni` respondiendo, UI cargada en `tauri.localhost`, 6 procesos `msedgewebview2` del perfil. Se fijó `close_to_tray=false` en el perfil aislado y se cerró con `CloseMainWindow`: el proceso salió con código `0`; a los 25 s no quedaban procesos de la app ni de WebView2 y el puerto de depuración estaba libre. Logs completos: stdout con dos líneas `INFO` (`ryotunes_core::media: OS media controls attached`, `app_lib::taskbar: taskbar thumbnail toolbar attached`) y stderr con una línea de WebView2 (`Failed to unregister class Chrome_WidgetWin_0. Error = 1412`, no fatal). Sin coincidencias de `SAPISID`, `cookie`, `token`, `Bearer`, `password`, `googlevideo`, `sig=` ni correo. Sin `RUST_LOG` el nivel por defecto es silencioso (`src-tauri/src/lib.rs`).
-- Límites de W25: misma máquina de desarrollo, no una VM limpia; el ZIP de libmpv vino del caché local, no de una descarga nueva; los logs no incluyen versión, identificador ni ruta de la DLL, y un fallo de DLL no deja traza; el candidato sigue siendo un dev build sin promover. Revisión cruzada de @Excentry pendiente.
+- Límites de W25: misma máquina de desarrollo, no una VM limpia; el ZIP de libmpv vino del caché local, no de una descarga nueva; los logs no incluyen versión, identificador ni ruta de la DLL, y un fallo de DLL no deja traza; el candidato sigue siendo un dev build sin promover. Revisión aprobada el 2026-12-08 con estos límites.
 
 ### Fase 3 — Fronteras portables y contratos compartidos
 
 | Estado / ID | Responsable | Tarea | Aceptación |
 | --- | --- | --- | --- |
-| ☐ W30 | @Excentry | Extraer servicios de negocio necesarios desde daemon | Core/servicio testeable sin GTK ni APIs Unix; Linux conserva comportamiento |
-| ☐ W31 | @Excentry | Definir adaptadores de rutas, credenciales, media y procesos | Interfaz acotada con tests de éxito/error/cancelación; sin `cfg` disperso en lógica de negocio |
-| ☐ W32 | @IsaVonxz-type | Adaptar host y comandos Tauri a contratos publicados | Cada comando está registrado, capability acotada y conectada a servicio real |
+| ☑ W30 | @Excentry | Extraer servicios de negocio necesarios desde daemon. [Evidencia](CHANGELOG.md#2026-12-09--w30w31-descargas-en-core-y-adaptadores-de-plataforma) | Core/servicio testeable sin GTK ni APIs Unix; Linux conserva comportamiento |
+| ◐ W31 | @Excentry | Definir adaptadores de rutas, credenciales, media y procesos. *Hecho: [credenciales de `settings` cifradas con DPAPI](CHANGELOG.md#2026-12-09--w31-credenciales-cifradas-con-dpapi). Pendiente: adaptador de media y credenciales fuera de `settings` (caché de Spotify, tokens de SoundCloud/TIDAL).* [Evidencia](CHANGELOG.md#2026-12-09--w30w31-descargas-en-core-y-adaptadores-de-plataforma) | Interfaz acotada con tests de éxito/error/cancelación; sin `cfg` disperso en lógica de negocio |
+| ◐ W32 | @IsaVonxz-type | Adaptar host y comandos Tauri a contratos publicados. *Hecho: descargas, diagnóstico y efectos de audio. Pendiente: proveedores SoundCloud/TIDAL y waveform de la [matriz](PARITY-MATRIX.md), que dependen de comprometer esos proveedores en Windows.* [Evidencia](CHANGELOG.md#2026-12-09--w32-descargas-en-windows) | Cada comando está registrado, capability acotada y conectada a servicio real |
 | ☐ W33 | @Excentry | Adaptar almacenamiento y directorios Windows | Datos/cache en directorio por usuario; ACL y migración comprobadas; fallos reportados |
 | ☑ W34 | @IsaVonxz-type | Contratos UI-host y fixtures. [Evidencia](CHANGELOG.md#w34--fixtures-iniciales-uihost) | Errores, reintentos, cargas, eventos y limpieza cubiertos por fixtures; IPC/eventos y cancelación comprobados aparte en WebView2 real. Los fixtures no se etiquetan como backend integrado |
 | ☐ W35 | Ambos | Revisar compatibilidad Linux de extracciones | Suite afectada corre; owner registra checks y runtime no verificado |
@@ -248,10 +247,9 @@ Las fases son puertas de avance, no fechas. El equipo estima duración después 
 | Estado / ID | Responsable | Tarea | Aceptación |
 | --- | --- | --- | --- |
 | ☐ W40 | @Excentry | Playback, cola y recuperación | Play/pause/seek/volume/next/error; no quedan procesos/handles después de Quit |
-| ☐ W41 | @IsaVonxz-type | Recorrido YouTube en interfaz | Login, browse/search, reproducción, errores y restauración visual probados |
-| ☐ W42 | @Excentry | Biblioteca local Windows | Unicode, espacios, directorios borrados y metadata; reescaneo no bloquea UI |
-| ◐ W43 | @IsaVonxz-type | Ventanas, bandeja y segunda instancia. [Evidencia](CHANGELOG.md#w43--ventanas-bandeja-y-segunda-instancia). *Pendiente: repetir el recorrido en Windows con una build integrada y registrar el resultado.* | Cerrar a bandeja mantiene el audio; la segunda instancia enfoca la existente; Quit termina la app; al relanzar se conserva la posición y la cola completa sin duplicados |
-| ☐ W44 | @Excentry | Diagnóstico/telemetría local | Logs rotados y exportables; sin credenciales, cookies ni URL firmadas |
+| ☑ W41 | @IsaVonxz-type | Recorrido YouTube en interfaz. [Evidencia](CHANGELOG.md#w41--recorrido-de-youtube-music-en-windows). | Login, browse/search, reproducción, errores y restauración visual probados |
+| ☑ W42 | @Excentry | Biblioteca local Windows. [Evidencia](CHANGELOG.md#2026-12-10--w42-biblioteca-local-en-windows) | Unicode, espacios, directorios borrados y metadata; reescaneo no bloquea UI |
+| ☑ W44 | @Excentry | Diagnóstico/telemetría local. [Evidencia](CHANGELOG.md#2026-12-08--w44-diagnóstico-local-compartido) | Logs rotados y exportables; sin credenciales, cookies ni URL firmadas |
 | ☐ W45 | Ambos | Prueba Alpha en Windows 11 limpio | Instalación y recorrido end-to-end, commit/OS/toolchain y resultados registrados |
 
 **Salida:** Alpha instalada sin herramientas del desarrollador; reproducción local y YouTube funcional; ventana puede cerrarse y reabrirse sin perder trabajo activo.
@@ -264,7 +262,7 @@ Cada bloque se implementa de extremo a extremo y se revisa antes de iniciar otro
 | --- | --- | --- | --- | --- |
 | ☐ 1 | Proveedores | Cliente, sesión, audio y recuperación | Flujos de login, selector, estados y errores | Por proveedor comprometido: login/logout, catálogo, reproducción y fallo recuperable |
 | ☐ 2 | Spotify | Transporte elegido, seek, pausa y EOF | UI de estado, controles y errores | Pruebas de audio y ciclo de vida pasan; Premium/restricciones documentadas |
-| ☐ 3 | Descargas | Procesos Windows, cancelación de árbol, queue y publicación | Settings, progreso, cancelar/reintentar, empty/error states | Cerrar UI conserva jobs; cancelar no deja procesos; reinicio recupera el estado |
+| ◐ 3 | Descargas | Procesos Windows, cancelación de árbol, queue y publicación | Settings, progreso, cancelar/reintentar, empty/error states | Cerrar UI conserva jobs; cancelar no deja procesos; reinicio recupera el estado |
 | ☐ 4 | Controles Windows | HWND, SMTC y ciclo de vida del owner | Tray, taskbar, mini-player y metadatos | Controles funcionan tras ocultar/restaurar; no se confunde taskbar con SMTC |
 | ☐ 5 | Audio, letras e integraciones | Filtros, Last.fm/Discord/Listen Together comprometidos | Ajustes, superficies, seek y opt-in | Sin pérdida de estado; integración opcional falla aislada |
 | ☐ 6 | Personalización UI | Contrato/formato de tokens si requiere backend | Skins, temas, presets y preferencias | Skin válida aplica/revierte; valores por defecto fieles a Ryotunes |
@@ -275,35 +273,35 @@ Cada bloque se implementa de extremo a extremo y se revisa antes de iniciar otro
 
 | Estado / ID | Responsable | Tarea | Aceptación |
 | --- | --- | --- | --- |
-| ☐ W60 | @IsaVonxz-type | Portar tokens y tema predeterminado Ryotunes | Jerarquía, artwork, tipografía y reproductor reconocibles respecto al baseline W26 |
-| ☐ W61 | @IsaVonxz-type | Reutilizar/adaptar formato de skins | Colores y tipografías configurables; skin inválida revierte a default y no rompe startup |
-| ☐ W62 | @IsaVonxz-type | Añadir densidad compacta/cómoda y presets UI | Estados persistentes, navegación accesible, compatibilidad con ventana mínima y DPI |
-| ☐ W63 | Ambos | Definir estabilidad del contrato de personalización | Tokens separados de layout y estado; migración/versionado del formato documentados |
-| ☐ W64 | @IsaVonxz-type | Evaluar editor libre de layout | ADR con casos de uso, accesibilidad, costo de pruebas y criterio de aplazamiento; no implementarlo sin aprobación |
+| ☑ W60 | @IsaVonxz-type | Portar tokens y tema predeterminado Ryotunes ([evidencia](CHANGELOG.md#w60--tokens-y-tema-predeterminado-ryotunes)) | Jerarquía, artwork, tipografía y reproductor reconocibles respecto al baseline W26 |
+| ☑ W61 | @IsaVonxz-type | Reutilizar/adaptar formato de skins ([evidencia](CHANGELOG.md#w61--importación-de-skins-en-windows)) | Colores y tipografías configurables; skin inválida revierte a default y no rompe startup |
+| ☑ W62 | @IsaVonxz-type | Añadir densidad compacta/cómoda y presets UI ([evidencia](CHANGELOG.md#w62--densidad-y-presets-ui)) | Preferencias, persistencia y foco/teclado verificados a 900×620; escalas 100/125/150/175 % verificadas; 200 % revisado en la ventana disponible. Se acepta no validar el mínimo 900×620 a 200 % por límite de resolución; no bloquea W62 |
+| ◐ W63 | Ambos | Definir estabilidad del contrato de personalización | Propuesta ausente en este checkout; revisar la versión que corresponda a la rama actual antes de acordar límites, versionado y migración entre hosts |
+| ☑ W64 | @IsaVonxz-type | Evaluar editor libre de layout ([ADR](W64-LAYOUT-EDITOR-ADR.md)) | Aplazado tras revisar la propuesta; implementar requiere aprobación y cumplir criterio de reapertura |
 
 ### Fase 7 — Robustez, seguridad y rendimiento
 
 | Estado / ID | Responsable | Tarea | Aceptación |
 | --- | --- | --- | --- |
 | ☐ W70 | @Excentry | Resistencia de servicios/procesos | Timeouts/cancelación; cargas acotadas; no quedan hijos en escenarios de fallo |
-| ☐ W71 | @IsaVonxz-type | UI WebView2 en carga | p95 de búsqueda/controles, scroll, listas y artwork documentados en 1k/10k/50k |
+| ☑ W71 | @IsaVonxz-type | UI WebView2 en carga | Búsqueda fría 50k p95 92.5 ms en 20 procesos; control, scroll, lista y artwork bajo 100 ms p95 en fases enfocadas. [Evidencia](CHANGELOG.md#2026-12-08--w71-corrección-de-fixture-y-ranking-fuzzy) |
 | ☐ W72 | @Excentry | Test prolongado | 8 h en hardware acordado; memoria/handles/procesos sin crecimiento sostenido inexplicado |
-| ☐ W73 | @IsaVonxz-type | Accesibilidad y ventanas Windows | DPI 100–200 %, monitores, teclado, Narrator, foco y restauración comprobados |
-| ☐ W74 | @Excentry | Revisión seguridad/dependencias nativas | DLL search order, orígenes de binarios, ACL, secretos y tools revisados; críticos resueltos |
+| ☑ W73 | @IsaVonxz-type | Accesibilidad y ventanas Windows | Teclado/UIA, Narrator y restauración del foco probados en WebView2. Multi-monitor opcional; evidencia en [CHANGELOG](CHANGELOG.md#2026-12-04--w73-accesibilidad-y-ventanas-windows) |
+| ☑ W74 | @Excentry | Revisión seguridad/dependencias nativas | Revisión estática registrada; [ACL efectiva medida](CHANGELOG.md#2026-12-09--w74w33-acl-efectiva-de-los-datos-en-windows), paquete verificado en W82 y [secreto Last.fm tratado como público](CHANGELOG.md#2026-12-09--w74-secreto-de-lastfm-tratado-como-público). acciones fijadas por SHA y [CSP activa](CHANGELOG.md#2026-12-09--w74-csp-activa-con-harnesses-en-esquema-propio), con los harness de PoToken y del cifrado servidos desde un esquema propio. [Evidencia](CHANGELOG.md#2026-12-08--w74-revisión-estática-de-seguridad-windows) |
 | ☐ W75 | Ambos | Actualización fallida y recuperación de datos | Reintento/rollback probado con estado anterior; pérdida de datos no aceptada explicada |
 
-**Presupuestos de rendimiento pendientes:** controles locales p95 <100 ms; búsqueda p95 <100 ms y sin bloqueo perceptible del hilo UI; recursos absolutos después de baseline. Acordar hardware y método antes de medir W71; no bloquea el inicio de W10–W12.
+**Presupuestos de rendimiento:** W71 completada: búsqueda caliente, búsqueda fría y fases enfocadas de control, scroll y lista cumplieron p95 <100 ms en sus cargas documentadas; artwork también quedó medido. Los límites absolutos de recursos siguen pendientes. El hardware y método para W71 quedaron acordados; esto no bloquea el inicio de W10–W12.
 
 ### Fase 8 — Empaquetado, operación y release
 
 | Estado / ID | Responsable | Tarea | Aceptación |
 | --- | --- | --- | --- |
-| ☐ W80 | @Excentry | Verificar `tauri.windows.conf.json` efectivo | NSIS/MSI no asumen compatibilidad; arrays de config merge revisados; recurso libmpv resuelto en instalador |
-| ☐ W81 | @Excentry | Seleccionar formato inicial de paquete | Propuesta: NSIS por usuario; MSI solo si requisito justifica duplicar QA |
-| ☐ W82 | @Excentry | Pipeline candidato Windows | CI produce artefacto no publicador, commit/version/hash y logs; permisos mínimos |
+| ☑ W80 | @Excentry | Verificar `tauri.windows.conf.json` efectivo. [Evidencia](CHANGELOG.md#2026-12-08--w80-verificación-de-recursos-en-msi-y-nsis) | Merge y resources efectivos comprobados en bundles debug unsigned; DLL y avisos cotejados por hash. No implica instalación ni validación de release |
+| ☑ W81 | @Excentry | Seleccionar formato inicial de paquete. [Decisión](CHANGELOG.md#2026-12-08--w81-nsis-por-usuario) | NSIS por usuario elegido; configuración base limita targets a NSIS y declara `currentUser` |
+| ☑ W82 | @Excentry | Pipeline candidato Windows | Candidato NSIS no publicador con commit/versión, hashes y logs por 90 días; run `48230133950` verde y artifact verificado. [Evidencia](CHANGELOG.md#2026-12-08--w82-artifact-de-candidato-de-aplicación) |
 | ◐ W83 | @IsaVonxz-type | Ensayo instalar/actualizar/desinstalar. *Pendiente (aplazado): ejecutar en una VM Windows 11 limpia y registrar identidad, hash, upgrade y datos de usuario.* | Script verifica registro, DLL, contenido completo del directorio aislado y shortcuts con target al ejecutable; sintaxis PowerShell pasa. Falta ejecutar en runner limpio y registrar identidad/hash/upgrade/datos de usuario |
 | ◐ W84 | @Excentry | Firma, actualizador y procedencia | Identidad del fork, endpoint, Authenticode y verificación del paquete definidos; upstream no usado accidentalmente — **identidad y marca visible `Ryotunes Omni` implementadas en la UI, backend y metadatos Linux**; identidad técnica `dev.excentry.ryotune-omni`, binarios/socket/datos/paquete aislados de Ryotunes, gates de release actualizados y build Linux verificado (`5d30f76`; revisión de marca en progreso); **faltan**: endpoint del actualizador, Authenticode y verificación de paquete Windows/runtime Windows |
-| ☐ W85 | @Excentry | SBOM y revisión de licencias | DLL, codecs, FFmpeg, yt-dlp, fuentes y skins inventariados; obligaciones atendidas antes de publicar |
+| ◐ W85 | @Excentry | SBOM y revisión de licencias ([inventario](W85-SBOM-LICENSE-INVENTORY.md)) | Inventario estático registrado; falta SBOM ligado al NSIS exacto, cotejo de payload y cierre de obligaciones antes de publicar |
 | ☐ W86 | Ambos | Aprobación del release candidate | Artefacto exacto instalado y verificado por ambos; limitaciones y rollback documentados |
 
 **Puerta de release:** ningún push rutinario debe crear versión/tag/release pública. Separar workflow de CI y workflow de publicación; publicar solo con aprobación explícita y permisos mínimos. Firma ausente significa build interno/no estable, no “firmado después”.

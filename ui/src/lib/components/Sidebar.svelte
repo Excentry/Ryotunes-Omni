@@ -10,6 +10,7 @@
 		PinIcon,
 		MusicNote01Icon,
 		Radio02Icon,
+		Download04Icon,
 		ListRestartIcon,
 		SquareArrowLeft01Icon
 	} from '@hugeicons/core-free-icons';
@@ -36,7 +37,8 @@
 	const discoverNav = [
 		{ href: '/', label: t('Home'), icon: Home01Icon, kana: '聴' },
 		{ href: '/search', label: t('Search'), icon: Search01Icon, kana: '探' },
-		{ href: '/radio', label: t('Radio'), icon: Radio02Icon, kana: '波' }
+		{ href: '/radio', label: t('Radio'), icon: Radio02Icon, kana: '波' },
+		{ href: '/downloads', label: t('Downloads'), icon: Download04Icon, kana: '保' }
 	];
 	const collectionNav = { href: '/library', label: t('Library'), icon: LibraryIcon, kana: '蔵' };
 	const isActive = (href: string) =>
