@@ -180,6 +180,15 @@ fn walk(dir: &Path, depth: usize, seen: &mut HashSet<PathBuf>, on_file: &mut imp
         // linked file is treated as what it points at.
         let Ok(meta) = std::fs::metadata(&path) else { continue };
         if meta.is_dir() {
+            // Downloads in progress live in this folder inside the music folder; a half-written
+            // file is not a track.
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(|n| n.starts_with(crate::downloads::STAGING_DIR))
+            {
+                continue;
+            }
             walk(&path, depth + 1, seen, on_file);
         } else if meta.is_file() && is_audio(&path) {
             on_file(&path);
@@ -822,6 +831,34 @@ mod tests {
         );
         assert!(scan(&db, &dir.join("covers")).removed.is_empty(), "a second scan reports nothing");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_scan_handles_unicode_spaces_partial_downloads_and_deleted_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let album = root.path().join("Café del Mar – 東京 Live");
+        let staging = root.path().join(crate::downloads::STAGING_DIR).join("job-1");
+        std::fs::create_dir_all(&album).unwrap();
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(album.join("Ané Brün - Do You Remember.flac"), b"not audio").unwrap();
+        std::fs::write(album.join("夜に駆ける.mp3"), b"not audio").unwrap();
+        std::fs::write(staging.join("Half - Written.opus"), b"partial").unwrap();
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        add_folder(&db, root.path().to_string_lossy().to_string());
+        let covers = root.path().join("covers");
+
+        let lib = scan(&db, &covers);
+        let mut titles: Vec<&str> = lib.songs.iter().map(|s| s.title.as_str()).collect();
+        titles.sort();
+        assert_eq!(titles, ["Do You Remember", "夜に駆ける"], "partial downloads are not tracks");
+        assert!(lib.songs.iter().all(|s| Path::new(song_path(&s.video_id).unwrap()).is_file()));
+        assert_eq!(lib.albums.len(), 1);
+        assert_eq!(lib.albums[0].title, "Café del Mar – 東京 Live");
+
+        std::fs::remove_dir_all(&album).unwrap();
+        let lib = scan(&db, &covers);
+        assert!(lib.songs.is_empty(), "a deleted folder takes its tracks with it");
+        assert_eq!(lib.removed.len(), 5, "two songs, the album and both artists");
     }
 
     #[test]

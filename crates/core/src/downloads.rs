@@ -32,7 +32,7 @@ const EVENT_THROTTLE: Duration = Duration::from_millis(400);
 const STDERR_TAIL_BYTES: usize = 8192;
 const MAX_ERROR_LEN: usize = 600;
 const MAX_COMPONENT_BYTES: usize = 120;
-const STAGING_DIR: &str = ".ryotunes-incomplete";
+pub(crate) const STAGING_DIR: &str = ".ryotunes-incomplete";
 const INTERRUPTED_MSG: &str =
     "Download interrupted when Ryotunes Omni stopped. Retry to download it again.";
 const JOB_TIMEOUT: Duration = Duration::from_secs(30 * 60);
