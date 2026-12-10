@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { WEB_ENGINE } from '$lib/platform';
+
 	let { mode = 'library', compact = false }: { mode?: 'search' | 'library' | 'data' | 'about'; compact?: boolean } = $props();
 	const portrait = $derived(mode === 'data' || mode === 'about');
 	const viewBox = $derived(portrait ? '0 0 360 500' : '0 0 720 240');
@@ -54,7 +56,7 @@
 				<path class="wave" d="M42 365h43l13-42l17 83l19-119l22 142l20-90l23 50l21-24h98" />
 				<circle class="dial" cx="180" cy="365" r="104" />
 				<text class="kanji portrait-mark" x="145" y="204">力</text>
-				<text class="micro" x="45" y="473">RUST · MPV · WEBKITGTK · RYOKU</text>
+				<text class="micro" x="45" y="473">RUST · MPV · {WEB_ENGINE.toUpperCase()} · RYOKU</text>
 			</g>
 		{/if}
 	</svg>

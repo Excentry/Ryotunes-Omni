@@ -119,15 +119,17 @@
 	{#if visible.length}
 		<ul class="max-h-80 divide-y overflow-y-auto rounded border" aria-label={t('Log entries, newest first')}>
 			{#each visible as entry, i (`${entry.ts}-${i}`)}
-				<li class="flex gap-2 px-2 py-1.5 font-mono text-xs">
-					<span
-						class="mt-1 size-2 shrink-0 rounded-full {entry.level === 'error' ? 'bg-destructive' : 'bg-amber-500'}"
-						aria-label={entry.level}
-						role="img"
-					></span>
-					<span class="shrink-0 text-muted-foreground">{formatLogTime(entry.ts)}</span>
-					<span class="max-w-48 shrink-0 truncate text-muted-foreground" title={`${entry.source} ${entry.target}`}>{entry.source} {entry.target}</span>
-					<span class="min-w-0 flex-1 break-words">{entry.message}</span>
+				<li class="space-y-0.5 px-2 py-1.5 font-mono text-xs">
+					<div class="flex min-w-0 items-center gap-2 text-muted-foreground">
+						<span
+							class="size-2 shrink-0 rounded-full {entry.level === 'error' ? 'bg-destructive' : 'bg-amber-500'}"
+							aria-label={entry.level}
+							role="img"
+						></span>
+						<span class="shrink-0">{formatLogTime(entry.ts)}</span>
+						<span class="min-w-0 truncate" title={`${entry.source} ${entry.target}`}>{entry.source} · {entry.target}</span>
+					</div>
+					<div class="break-words pl-4">{entry.message}</div>
 				</li>
 			{/each}
 		</ul>

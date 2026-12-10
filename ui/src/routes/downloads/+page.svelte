@@ -22,6 +22,13 @@
 	let snapshot = $state<api.DownloadsSnapshot | null>(null);
 	let settings = $state<api.DownloadSettings | null>(null);
 	let saving = $state(false);
+	let folder = $state('');
+
+	const FORMATS: { id: api.DownloadFormat; label: string }[] = [
+		{ id: 'original', label: t('Original (no conversion)') },
+		{ id: 'mp3', label: 'MP3 320k' },
+		{ id: 'opus', label: 'Opus 160k' }
+	];
 	let error = $state('');
 
 	let managing = $state<api.DownloadTool | null>(null);
@@ -62,18 +69,24 @@
 	async function load() {
 		try {
 			[snapshot, settings] = await Promise.all([api.getDownloads(), api.getDownloadSettings()]);
+			folder = settings.path;
 		} catch (e) {
 			error = String(e);
 		}
 	}
 
-	async function save() {
+	/** Applies like the Settings dialog: each choice saves at once. A rejected change reverts. */
+	async function update(patch: Partial<api.DownloadSettings>, announce = false) {
 		if (!settings) return;
+		const previous = settings;
+		settings = { ...settings, ...patch };
 		saving = true;
 		try {
 			settings = await api.setDownloadSettings(settings);
-			toast.success(t('Download settings saved'));
+			folder = settings.path;
+			if (announce) toast.success(t('Download settings saved'));
 		} catch (e) {
+			settings = previous;
 			toast.error(String(e));
 		} finally {
 			saving = false;
@@ -167,37 +180,57 @@
 		{#if settings}
 			<section class="rounded border p-4" aria-labelledby="dl-settings">
 				<h2 id="dl-settings" class="font-medium">{t('Settings')}</h2>
-				<div class="mt-3 grid gap-3 text-sm sm:grid-cols-2">
-					<label class="space-y-1 sm:col-span-2">
-						<span>{t('Download folder')}</span>
-						<Input bind:value={settings.path} class="font-mono text-xs" />
-					</label>
-					<label class="space-y-1">
-						<span>{t('Format')}</span>
-						<select bind:value={settings.format} class="h-9 w-full rounded border bg-background px-2">
-							<option value="original">{t('Original (no conversion)')}</option>
-							<option value="mp3">MP3 320k</option>
-							<option value="opus">Opus 160k</option>
-						</select>
-					</label>
-					<label class="space-y-1">
-						<span>{t('Simultaneous downloads')}</span>
-						<select bind:value={settings.workers} class="h-9 w-full rounded border bg-background px-2">
-							{#each [1, 2, 3, 4] as n (n)}<option value={n}>{n}</option>{/each}
-						</select>
-					</label>
-					<label class="flex items-center justify-between gap-2">
-						<span>{t('Folder per artist')}</span>
-						<Switch bind:checked={settings.organizeByArtist} />
-					</label>
-					<label class="flex items-center justify-between gap-2">
-						<span>{t('Embed title, artist and cover')}</span>
-						<Switch bind:checked={settings.embedMetadata} />
-					</label>
-				</div>
-				<div class="mt-3 flex flex-wrap gap-2">
-					<Button size="sm" disabled={saving} onclick={save}>{saving ? t('Saving…') : t('Save')}</Button>
-					<Button variant="outline" size="sm" onclick={() => act(api.openDownloadFolder)}>{t('Open folder')}</Button>
+				<div class="mt-3 space-y-4 text-sm">
+					<form
+						class="space-y-1"
+						onsubmit={(event) => {
+							event.preventDefault();
+							update({ path: folder }, true);
+						}}
+					>
+						<label for="dl-folder">{t('Download folder')}</label>
+						<div class="flex flex-wrap gap-2">
+							<Input id="dl-folder" bind:value={folder} class="min-w-64 flex-1 font-mono text-xs" />
+							<Button type="submit" size="sm" disabled={saving || folder === settings.path}>{t('Save')}</Button>
+							<Button type="button" variant="outline" size="sm" onclick={() => act(api.openDownloadFolder)}>{t('Open folder')}</Button>
+						</div>
+					</form>
+					<div class="space-y-1">
+						<div id="dl-format">{t('Format')}</div>
+						<div class="flex flex-wrap gap-2" role="group" aria-labelledby="dl-format">
+							{#each FORMATS as option (option.id)}
+								<Button
+									variant={settings.format === option.id ? 'default' : 'outline'}
+									size="sm"
+									aria-pressed={settings.format === option.id}
+									disabled={saving}
+									onclick={() => update({ format: option.id })}>{option.label}</Button
+								>
+							{/each}
+						</div>
+					</div>
+					<div class="space-y-1">
+						<div id="dl-workers">{t('Simultaneous downloads')}</div>
+						<div class="flex gap-2" role="group" aria-labelledby="dl-workers">
+							{#each [1, 2, 3, 4] as n (n)}
+								<Button
+									variant={settings.workers === n ? 'default' : 'outline'}
+									size="sm"
+									aria-pressed={settings.workers === n}
+									disabled={saving}
+									onclick={() => update({ workers: n })}>{n}</Button
+								>
+							{/each}
+						</div>
+					</div>
+					<div class="flex items-center justify-between gap-4">
+						<label for="dl-organize">{t('Folder per artist')}</label>
+						<Switch id="dl-organize" checked={settings.organizeByArtist} disabled={saving} onCheckedChange={(value) => update({ organizeByArtist: value })} />
+					</div>
+					<div class="flex items-center justify-between gap-4">
+						<label for="dl-embed">{t('Embed title, artist and cover')}</label>
+						<Switch id="dl-embed" checked={settings.embedMetadata} disabled={saving} onCheckedChange={(value) => update({ embedMetadata: value })} />
+					</div>
 				</div>
 			</section>
 		{/if}
