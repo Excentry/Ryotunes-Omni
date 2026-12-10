@@ -245,6 +245,10 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             tray::show_main(app);
         }))
+        // Hidden cipher/PoToken harnesses load from here so the main window's CSP never reaches them.
+        .register_uri_scheme_protocol(webview::HARNESS_SCHEME, |_ctx, request| {
+            webview::serve_harness(&request)
+        })
         // Folder picker for the local-music library (local.rs).
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
