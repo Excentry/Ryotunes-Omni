@@ -173,6 +173,32 @@ pub fn create_private_dir(path: &Path) -> io::Result<()> {
     std::fs::DirBuilder::new().create(path)
 }
 
+/// Hide a working folder from file managers. Unix already hides dot-prefixed names; Windows needs
+/// the hidden attribute. Best effort: a folder that stays visible is cosmetic, never an error.
+pub fn hide_path(path: &Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        const INVALID_FILE_ATTRIBUTES: u32 = u32::MAX;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetFileAttributesW(name: *const u16) -> u32;
+            fn SetFileAttributesW(name: *const u16, attributes: u32) -> i32;
+        }
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        // Safe: `wide` is a NUL-terminated UTF-16 path that outlives both calls.
+        unsafe {
+            let current = GetFileAttributesW(wide.as_ptr());
+            if current != INVALID_FILE_ATTRIBUTES && current & FILE_ATTRIBUTE_HIDDEN == 0 {
+                SetFileAttributesW(wide.as_ptr(), current | FILE_ATTRIBUTE_HIDDEN);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+}
+
 /// Create a new file readable only by this user (`0600` on Unix, inherited ACL on Windows).
 /// Fails if it already exists.
 pub fn create_private_file(path: &Path) -> io::Result<File> {
@@ -287,6 +313,27 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&sub).unwrap().permissions().mode() & 0o777, 0o700);
             assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn hidden_folders_stay_usable() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join(".work");
+        std::fs::create_dir(&work).unwrap();
+        hide_path(&work);
+        hide_path(&work);
+        hide_path(&dir.path().join("missing"));
+        std::fs::write(work.join("audio.part"), b"x").unwrap();
+        assert!(work.is_dir() && work.join("audio.part").is_file());
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            assert_ne!(
+                std::fs::metadata(&work).unwrap().file_attributes() & 0x2,
+                0,
+                "hidden attribute set"
+            );
         }
     }
 

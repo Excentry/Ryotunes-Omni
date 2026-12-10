@@ -1305,6 +1305,8 @@ fn create_staging(folder: &str, id: &str) -> Result<PathBuf, String> {
             return Err(format!("Could not create the temporary download folder: {error}"))
         }
     }
+    // Also applied to a folder left by an older build, so an existing install gets it too.
+    platform::hide_path(&root);
     let path = root.join(sanitize_component(id));
     platform::create_private_dir(&path)
         .map_err(|error| format!("Could not prepare this download: {error}"))?;
