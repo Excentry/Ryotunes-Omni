@@ -281,6 +281,18 @@ pub async fn manage_tool(tool: Tool, update: bool) -> Result<String, String> {
     }
 }
 
+/// The version a tool prints, without its banner: `ffmpeg version 9.0.2-… Copyright …` becomes
+/// `9.0.2-…`; yt-dlp already prints only the version.
+fn version_label(name: &str, line: &str) -> String {
+    let line = line.trim();
+    let version = line
+        .strip_prefix(name)
+        .and_then(|rest| rest.trim_start().strip_prefix("version"))
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or(line);
+    truncate_chars(version, 120)
+}
+
 async fn tool_status(name: &str, version_flag: &str) -> ToolStatus {
     let Some(path) = platform::find_executable(name) else {
         return ToolStatus { path: None, version: None };
@@ -293,7 +305,7 @@ async fn tool_status(name: &str, version_flag: &str) -> ToolStatus {
         Ok(Ok(output)) if output.status.success() => String::from_utf8_lossy(&output.stdout)
             .lines()
             .next()
-            .map(|line| truncate_chars(line.trim(), 120)),
+            .map(|line| version_label(name, line)),
         _ => None,
     }
     .filter(|line| !line.is_empty());
@@ -1756,6 +1768,19 @@ mod tests {
             None,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn tool_versions_drop_the_banner() {
+        assert_eq!(
+            version_label(
+                "ffmpeg",
+                "ffmpeg version 9.0.2-essentials_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers"
+            ),
+            "9.0.2-essentials_build-www.gyan.dev"
+        );
+        assert_eq!(version_label("yt-dlp", "2026.12.06\n"), "2026.12.06");
+        assert_eq!(version_label("ffmpeg", "something unexpected"), "something unexpected");
     }
 
     #[test]
