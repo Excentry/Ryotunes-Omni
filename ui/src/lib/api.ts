@@ -362,6 +362,18 @@ export const setVolume = (volume: number) => invoke<void>('set_volume', { volume
 /** Tempo (0.25–2.0) + pitch (−12..=12 semitones). Not persisted: resets on restart. */
 export const setPlaybackParams = (speed: number, semitones: number) =>
 	invoke<void>('set_playback_params', { speed, semitones });
+/** Effects on top of tempo/pitch. Ranges: reverb 0-1, bass -6..12 dB, width 0-1. Not persisted. */
+export interface AudioFx {
+	speed: number;
+	semitones: number;
+	reverb: number;
+	bass: number;
+	width: number;
+}
+export const getAudioFx = () => invoke<AudioFx>('get_audio_fx');
+export const setAudioFx = (fx: AudioFx) => invoke<void>('set_audio_fx', { ...fx });
+export const onAudioFx = (cb: (fx: AudioFx) => void): Promise<UnlistenFn> =>
+	listen<AudioFx>('audio-fx', (e) => cb(e.payload));
 export const getQueue = () => invoke<QueueState>('get_queue');
 /** What the event stream already reported, for a webview that started after it did. */
 export interface PlaybackSnapshot {

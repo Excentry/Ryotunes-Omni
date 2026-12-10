@@ -576,5 +576,15 @@
   "Added to downloads": "Ajouté aux téléchargements",
   "an independent music player built around Rust, mpv and WebKitGTK.": "un lecteur de musique indépendant construit autour de Rust, mpv et WebKitGTK.",
   "Customize the text Discord renders as “Listening to …”. Track and artist stay unchanged.": "Personnalisez le texte que Discord affiche comme « Écoute … ». Le titre et l’artiste ne changent pas.",
-  "an independent music player built around Rust, mpv and WebView2.": "un lecteur de musique indépendant construit autour de Rust, mpv et WebView2."
+  "an independent music player built around Rust, mpv and WebView2.": "un lecteur de musique indépendant construit autour de Rust, mpv et WebView2.",
+  "Decrease": "Diminuer",
+  "Increase": "Augmenter",
+  "Sound": "Son",
+  "Applies to everything you play, until you change it back or restart the app.": "S’applique à tout ce que vous écoutez, jusqu’à ce que vous reveniez en arrière ou redémarriez l’application.",
+  "Tempo": "Tempo",
+  "Pitch": "Hauteur",
+  "Done": "Terminé",
+  "Reverb": "Réverbération",
+  "Bass": "Basses",
+  "Stereo width": "Largeur stéréo"
 }
