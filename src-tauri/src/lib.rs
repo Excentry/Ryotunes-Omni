@@ -679,6 +679,8 @@ pub fn run() {
             commands::get_logs,
             commands::log_client_error,
             commands::open_logs_folder,
+            commands::get_audio_fx,
+            commands::set_audio_fx,
             commands::get_download_tools,
             commands::manage_download_tool,
             commands::get_download_settings,

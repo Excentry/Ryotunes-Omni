@@ -309,6 +309,12 @@
           "markdownDescription": "Enables the get_artist command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_audio_fx command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-audio-fx",
+          "markdownDescription": "Enables the get_audio_fx command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_browse_grid command without any pre-configured scope.",
           "type": "string",
           "const": "allow-get-browse-grid",
@@ -759,6 +765,12 @@
           "markdownDescription": "Enables the set_album_saved command without any pre-configured scope."
         },
         {
+          "description": "Enables the set_audio_fx command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-audio-fx",
+          "markdownDescription": "Enables the set_audio_fx command without any pre-configured scope."
+        },
+        {
           "description": "Enables the set_download_settings command without any pre-configured scope.",
           "type": "string",
           "const": "allow-set-download-settings",
@@ -1021,6 +1033,12 @@
           "type": "string",
           "const": "deny-get-artist",
           "markdownDescription": "Denies the get_artist command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_audio_fx command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-audio-fx",
+          "markdownDescription": "Denies the get_audio_fx command without any pre-configured scope."
         },
         {
           "description": "Denies the get_browse_grid command without any pre-configured scope.",
@@ -1471,6 +1489,12 @@
           "type": "string",
           "const": "deny-set-album-saved",
           "markdownDescription": "Denies the set_album_saved command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_audio_fx command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-audio-fx",
+          "markdownDescription": "Denies the set_audio_fx command without any pre-configured scope."
         },
         {
           "description": "Denies the set_download_settings command without any pre-configured scope.",

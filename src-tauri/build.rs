@@ -102,6 +102,8 @@ const APP_COMMANDS: &[&str] = &[
     "get_logs",
     "log_client_error",
     "open_logs_folder",
+    "get_audio_fx",
+    "set_audio_fx",
     "get_download_tools",
     "manage_download_tool",
     "get_download_settings",

@@ -1914,6 +1914,28 @@ pub async fn lastfm_status(state: St<'_>) -> Result<serde_json::Value, String> {
     Ok(crate::lastfm::status(&state))
 }
 
+// --- Sound effects ----------------------------------------------------------------------------
+//
+// Same contract as the daemon's `get_audio_fx`/`set_audio_fx`. The core validates the ranges,
+// applies everything as one mpv filter chain, and echoes the result as the `audio-fx` event.
+
+#[tauri::command]
+pub async fn get_audio_fx(state: St<'_>) -> Result<player::AudioFx, String> {
+    Ok(state.audio_fx())
+}
+
+#[tauri::command]
+pub async fn set_audio_fx(
+    state: St<'_>,
+    speed: f64,
+    semitones: i32,
+    reverb: f64,
+    bass: f64,
+    width: f64,
+) -> Result<(), String> {
+    state.set_audio_fx(player::AudioFx { speed, semitones, reverb, bass_db: bass, width })
+}
+
 // --- Downloads --------------------------------------------------------------------------------
 //
 // Same names, arguments and results as the daemon's socket methods; the service is shared through
